@@ -1,0 +1,5 @@
+# Keep line endings the same everywhere, except the Windows starter, which needs the Windows form.
+* text=auto eol=lf
+*.bat text eol=crlf
+*.jpg binary
+*.png binary

@@ -1,0 +1,85 @@
+import type { EngineStatus } from '../core/Engine';
+import type { SimulationClock } from '../simulation/SimulationClock';
+import { element, setText } from './dom';
+
+interface MemoryInfo {
+  usedJSHeapSize: number;
+}
+
+/** Technical readings for finding problems and measuring speed. Toggle with F3. */
+export class DebugPanel {
+  readonly root: HTMLElement;
+  private readonly values = new Map<string, HTMLElement>();
+
+  constructor() {
+    this.root = element('section', 'debug-panel panel');
+    this.root.setAttribute('aria-label', 'Debug information');
+    this.addGroup('Speed', ['Frame', 'Processor', 'Graphics chip', 'Physics']);
+    this.addGroup('Picture', ['Resolution', 'Draw calls', 'Triangles', 'GPU objects', 'Exposure']);
+    this.addGroup('World', ['Position', 'Cell', 'Land detail', 'Rocks', 'On ground']);
+    this.addGroup('Simulation', ['Updates', 'Rate', 'Sky calculation', 'World built in']);
+    this.addGroup('System', ['Memory', 'Chip']);
+  }
+
+  private addGroup(title: string, names: string[]): void {
+    const list = element('dl', 'debug-list');
+    for (const name of names) {
+      const value = element('dd');
+      this.values.set(name, value);
+      list.append(element('dt', '', name), value);
+    }
+    this.root.append(element('h3', '', title), list);
+  }
+
+  private set(name: string, text: string): void {
+    const node = this.values.get(name);
+    if (node) setText(node, text);
+  }
+
+  update(status: EngineStatus, clock: SimulationClock): void {
+    const { render, position, address } = status;
+    const ms = (value: number): string => `${value.toFixed(1)} ms`;
+    this.set('Frame', `${ms(status.frameMilliseconds)} (${status.framesPerSecond.toFixed(0)} fps)`);
+    this.set('Processor', ms(status.cpuMilliseconds));
+    this.set(
+      'Graphics chip',
+      render.gpuMilliseconds === null ? 'not measurable' : ms(render.gpuMilliseconds),
+    );
+    this.set('Physics', `${status.physicsMilliseconds.toFixed(2)} ms per step`);
+    this.set('Resolution', `${render.width} × ${render.height}`);
+    this.set('Draw calls', String(render.drawCalls));
+    this.set('Triangles', render.triangles.toLocaleString('en'));
+    this.set('GPU objects', `${render.geometries} shapes, ${render.textures} textures`);
+    this.set('Exposure', status.exposure.toFixed(2));
+    this.set(
+      'Position',
+      `${position.x.toFixed(1)}, ${position.y.toFixed(1)}, ${position.z.toFixed(1)}`,
+    );
+    this.set(
+      'Cell',
+      `${address.cellX},${address.cellZ} in region ${address.regionX},${address.regionZ}`,
+    );
+    this.set('Land detail', status.terrainLevels.join(' / '));
+    this.set(
+      'Rocks',
+      `${status.rocks.visible} drawn of ${status.rocks.total}, ${status.solidRocks} solid`,
+    );
+    this.set('On ground', status.mode === 'play' ? (status.grounded ? 'yes' : 'no') : 'not walking');
+    this.set('Updates', status.simulationSteps.toLocaleString('en'));
+    this.set('Rate', clock.paused ? 'paused' : `${clock.rate.toFixed(0)} s per second`);
+    this.set('Sky calculation', ms(status.environmentMilliseconds));
+    this.set('World built in', `${(status.generationMilliseconds / 1000).toFixed(1)} s`);
+    const memory = (performance as Performance & { memory?: MemoryInfo }).memory;
+    this.set(
+      'Memory',
+      memory ? `${(memory.usedJSHeapSize / 1_048_576).toFixed(0)} MB` : 'not reported',
+    );
+    this.set('Chip', shortChipName(status.graphicsChip));
+  }
+}
+
+/** "ANGLE (Intel, Intel(R) UHD Graphics 615 (0x591C) Direct3D11 ..." -> "Intel(R) UHD Graphics 615" */
+export function shortChipName(full: string): string {
+  const match = /^ANGLE \([^,]+, (.+?)(?: \(0x[0-9A-Fa-f]+\))?(?: Direct3D.*|, .*)?\)?$/.exec(full);
+  return match ? match[1] : full;
+}
