@@ -53,8 +53,13 @@ export class MainMenu {
     engine.events.on('modeChanged', ({ mode, hasSession }) => {
       this.root.classList.toggle('is-open', mode === 'menu');
       this.resume.hidden = !hasSession;
-      if (mode !== 'menu') this.lastMode = mode;
-      else (hasSession ? this.resume : play).focus({ preventScroll: true });
+      if (mode !== 'menu') {
+        this.lastMode = mode;
+        return;
+      }
+      // Creating a new world leaves the menu scrolled down to the seed.
+      this.root.scrollTop = 0;
+      (hasSession ? this.resume : play).focus({ preventScroll: true });
     });
   }
 

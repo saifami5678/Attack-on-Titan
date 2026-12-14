@@ -114,22 +114,25 @@ const int STEPS = 52;
 float densityAt( vec3 p, float blurLevel, bool fine ) {
 	float rise = ( p.y - BASE ) / DEPTH;
 	if ( rise <= 0.0 || rise >= 1.0 ) return 0.0;
-	float cover = cloudCoverage( p.xz, 1.0 );
+	float cover = smoothstep( 0.0, 0.7, cloudCoverage( p.xz, 2.5 ) ) * 0.9;
 	if ( cover < 0.02 ) return 0.0;
-	// Flat bases where rising air reaches its dew point, rounded tops that tower where cover is thick.
-	float top = mix( 0.17, 0.75, cover * cover );
+	// Flat bases where rising air reaches its dew point, rounded tops that grow where cover is
+	// thick. Fair-weather clouds are wider than tall, so small ones must stay very shallow.
+	float top = mix( 0.06, 0.42, smoothstep( 0.1, 0.9, cover ) );
 	float climb = rise / top;
-	float profile = smoothstep( 0.0, 0.06, rise ) * clamp( 1.0 - pow( climb, 6.0 ), 0.0, 1.0 );
+	float profile = smoothstep( 0.0, 0.03, rise ) * clamp( 1.0 - pow( climb, 6.0 ), 0.0, 1.0 );
 	vec3 q = vec3( p.x + uCloudOffset.x, p.y, p.z + uCloudOffset.y );
-	float billow = textureLod( uCloudNoise, q / vec3( 4300.0, 2300.0, 4300.0 ), blurLevel ).r;
+	float billow = textureLod( uCloudNoise, q / vec3( 5600.0, 2300.0, 5600.0 ), blurLevel ).r;
 	float density = clamp( ( billow * profile - 1.0 + cover ) / max( cover, 0.05 ), 0.0, 1.0 );
 	if ( fine && density > 0.0 ) {
-		float crinkle = textureLod( uCloudNoise, q / 1270.0, blurLevel ).g;
-		float bite = crinkle * 0.5 * ( 1.0 - density );
+		float crinkle = textureLod( uCloudNoise, q / 1270.0, blurLevel ).g * 0.6
+			+ textureLod( uCloudNoise, q.zxy / 410.0, blurLevel + 0.5 ).g * 0.4;
+		float bite = min( 0.95, crinkle * 1.05 * ( 1.0 - density * 0.85 ) );
 		density = clamp( ( density - bite ) / ( 1.0 - bite ), 0.0, 1.0 );
 	}
-	// Starting above zero trims the thin spikes that the noise would otherwise leave on top.
-	return smoothstep( 0.07, 0.5, density );
+	// Edges stay thin and ragged; only the inside is dense.
+	density = smoothstep( 0.02, 0.6, density );
+	return density * ( 0.35 + 0.65 * density );
 }
 
 // How much cloud lies between this point and the sun.

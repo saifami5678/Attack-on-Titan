@@ -230,16 +230,19 @@ Ground describeGround( vec3 p, vec3 up, float overall, float flow, Site site, fl
 		// Weathering: broad bands of darker and warmer stone, following the layers of the rock.
 		float bands = texture2D( uNoise, vec2( p.y / 190.0 + wide.r * 0.35, ( p.x + p.z ) / 2100.0 ) ).b;
 		vec3 tone = stoneTone * mix( 0.62, 1.3, bands ) * mix( vec3( 0.97, 1.0, 1.04 ), vec3( 1.12, 1.0, 0.86 ), wide.b );
-		// Larger cracks stay visible from across the valley.
-		float size = step( dither, smoothstep( 120.0, 420.0, viewDistance ) ) > 0.5 ? 74.0 : 17.0;
+		// Larger prints keep cracks visible from across the valley. A whole mountainside would
+		// still show one photo in neat rows, so far prints are also bent out of line.
+		float reach = viewDistance * ( 0.6 + dither * 0.8 );
+		float size = reach < 270.0 ? 17.0 : reach < 900.0 ? 74.0 : 310.0;
+		vec3 printed = p + ( vec3( wide.g, wide.r, wide.b ) - 0.5 ) * size * vec3( 0.55, 0.3, 0.55 );
 		#ifdef RICH_GROUND
 			const float SKIP = 0.06;
 		#else
 			const float SKIP = 0.2;
 		#endif
-		if ( facing.x > SKIP ) addLayer( ground, 3, rockAmount * facing.x, vec2( p.z, -p.y ) / size, vec2( dx.z, -dx.y ) / size, vec2( dy.z, -dy.y ) / size, 1, tone, 1.1 );
-		if ( facing.y > SKIP ) addLayer( ground, 3, rockAmount * facing.y, p.xz / size, dx.xz / size, dy.xz / size, 0, tone, 1.1 );
-		if ( facing.z > SKIP ) addLayer( ground, 3, rockAmount * facing.z, vec2( p.x, -p.y ) / size, vec2( dx.x, -dx.y ) / size, vec2( dy.x, -dy.y ) / size, 2, tone, 1.1 );
+		if ( facing.x > SKIP ) addLayer( ground, 3, rockAmount * facing.x, vec2( printed.z, -printed.y ) / size, vec2( dx.z, -dx.y ) / size, vec2( dy.z, -dy.y ) / size, 1, tone, 1.1 );
+		if ( facing.y > SKIP ) addLayer( ground, 3, rockAmount * facing.y, printed.xz / size, dx.xz / size, dy.xz / size, 0, tone, 1.1 );
+		if ( facing.z > SKIP ) addLayer( ground, 3, rockAmount * facing.z, vec2( printed.x, -printed.y ) / size, vec2( dx.x, -dx.y ) / size, vec2( dy.x, -dy.y ) / size, 2, tone, 1.1 );
 	}
 	if ( pavingAmount > 0.01 ) {
 		// Feet and cart wheels polish the middle of a street; dirt gathers at its edges.

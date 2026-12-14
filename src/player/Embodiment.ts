@@ -13,6 +13,8 @@ import type { PlayerController } from './PlayerController';
 const VISIBLE_DISTANCE = 320;
 /** Closer to the middle of the head than this, the view would be inside it. */
 const INSIDE_HEAD = 0.24;
+/** Only the head of a swimmer can be seen, so the view comes closer by this factor. */
+const SWIM_DISTANCE = 0.62;
 /** The view never dips below the surface: the world under water is not drawn. */
 const ABOVE_WATER = 0.14;
 
@@ -108,13 +110,14 @@ export class Embodiment {
       return out;
     }
     const feet = avatar.object.position;
+    const nearer = player.medium === 'water' ? SWIM_DISTANCE : 1;
     return this.camera.place(
       seconds,
       feet,
       avatar.shoulderHeight(player),
       look.yaw,
       look.pitch,
-      settings.cameraDistance,
+      settings.cameraDistance * nearer,
       (from, direction, reach, radius) =>
         physics.freeDistance(from, direction, reach, radius, player.bodyCollider),
       (x, z) => this.world.waterLevelAt(x, z),

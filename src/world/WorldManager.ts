@@ -359,9 +359,9 @@ export class WorldManager implements SimulationSystem {
     }
 
     const ground = this.heightAt(viewer.x, viewer.z);
-    const beneathTrees = ground !== null && viewer.y - ground < 8;
-    const canopy = beneathTrees ? this.siteAt(viewer.x, viewer.z).canopy : 0;
-    this.lighting.update(frameSeconds, sun, moon, moonLit, viewer, viewDirection, canopy);
+    const height = ground === null ? Infinity : viewer.y - ground;
+    const canopy = height < 8 ? this.siteAt(viewer.x, viewer.z).canopy : 0;
+    this.lighting.update(frameSeconds, sun, moon, moonLit, viewer, height, viewDirection, canopy);
     this.sky.update(sun.y, this.lighting.isMoonlit ? { r: 0, g: 0, b: 0 } : this.lighting.mainLight.color);
     this.uniforms.uMotionTime.value = this.motionSeconds;
     this.uniforms.uCloudOffset.value.set(

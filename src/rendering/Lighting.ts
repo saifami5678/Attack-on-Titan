@@ -205,14 +205,19 @@ export class Lighting {
     this.mainLight.color.copy(this.lightNow);
   }
 
-  /** Reads the mountain shadow map where the viewer is. */
-  private shadeAt(x: number, z: number): number {
+  /**
+   * Reads the shadow map where the viewer is.
+   * @param height metres above the ground; high up, only mountains can shade the viewer
+   */
+  private shadeAt(x: number, z: number, height: number): number {
     const limit = SHADOW_MAP_SIZE - 1;
     const column = Math.round((x / REGION_SIZE + 0.5) * limit);
     const row = Math.round((z / REGION_SIZE + 0.5) * limit);
     if (column < 0 || row < 0 || column > limit || row > limit) return 0;
     const texels = this.shadowTexture.image.data as Uint8Array;
-    return 1 - texels[(row * SHADOW_MAP_SIZE + column) * 4 + 1] / 255;
+    const index = (row * SHADOW_MAP_SIZE + column) * 4;
+    const up = Math.min(1, Math.max(0, (height - 6) / 12));
+    return 1 - (texels[index + 1] * (1 - up) + texels[index + 3] * up) / 255;
   }
 
   update(
@@ -221,6 +226,8 @@ export class Lighting {
     moon: Direction,
     moonLit: number,
     viewer: Vector3,
+    /** How far the viewer is above the ground, in metres. */
+    height: number,
     viewDirection: Vector3,
     /** How much of the sky trees hide from the viewer, 0 to 1. */
     canopy: number,
@@ -230,7 +237,7 @@ export class Lighting {
       this.applyBlend();
     }
 
-    const shade = Math.max(this.shadeAt(viewer.x, viewer.z), canopy * 0.97);
+    const shade = Math.max(this.shadeAt(viewer.x, viewer.z, height), canopy * 0.97);
     this.viewerShade += (shade - this.viewerShade) * (1 - Math.exp(-1.6 * frameSeconds));
     const light = this.lightIsMoon ? moon : sun;
     const { r, g, b } = this.lightNow;
