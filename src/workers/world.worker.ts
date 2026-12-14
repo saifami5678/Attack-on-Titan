@@ -13,7 +13,10 @@ import { placeRocks } from '../world/RockPlacement';
 import { TerrainShape, generateTerrain, DEFAULT_GENERATION } from '../world/TerrainGenerator';
 import { buildChunks, buildDistantLand, buildSurfaceMap } from '../world/TerrainGeometry';
 import { computeTerrainShadow } from '../world/TerrainShadow';
+import { buildWaterSurface } from '../world/WaterGeometry';
+import { buildWaveTexture } from '../world/WaveTexture';
 import { WorldSeed } from '../world/WorldSeed';
+import { settleLand } from '../world/landscape/Landscape';
 import type {
   EnvironmentData,
   EnvironmentRequest,
@@ -29,6 +32,7 @@ import type {
 declare const self: DedicatedWorkerGlobalScope;
 
 let heights: Float32Array | null = null;
+let obstacles: Float32Array | null = null;
 let atmosphere: Atmosphere | null = null;
 
 function reply(message: WorldResponse, transfer: Transferable[] = []): void {
@@ -41,21 +45,27 @@ function generate(seed: string): void {
     reply({ type: 'progress', fraction, stage });
 
   const fields = generateTerrain(seed, DEFAULT_GENERATION, (fraction, stage) =>
-    progress(fraction * 0.82, stage),
+    progress(fraction * 0.55, stage),
+  );
+  const landscape = settleLand(seed, fields, (fraction, stage) =>
+    progress(0.55 + fraction * 0.27, stage),
   );
   progress(0.83, 'Building the surface');
   const surfaceMap = buildSurfaceMap(fields);
   const chunks = buildChunks(fields.heights);
   progress(0.89, 'Placing boulders');
-  const rocks = placeRocks(seed, fields);
+  const rocks = placeRocks(seed, fields, landscape);
+  const water = buildWaterSurface(fields.heights, landscape.waterLevels, landscape.currents);
   progress(0.91, 'Raising distant mountains');
   const distant = buildDistantLand(new TerrainShape(new WorldSeed(seed)));
   progress(0.96, 'Preparing clouds and wind');
   const noise = buildNoiseTexture();
   const cloudVolume = buildCloudVolume();
+  const waves = buildWaveTexture();
 
   // This worker keeps its own copy of the heights for mountain shadows.
   heights = fields.heights;
+  obstacles = landscape.obstacles;
   const data: WorldData = {
     seed,
     heights: Float32Array.from(fields.heights),
@@ -68,6 +78,14 @@ function generate(seed: string): void {
     distantPositions: distant.positions,
     distantNormals: distant.normals,
     distantIndices: distant.indices,
+    plan: landscape.plan,
+    water,
+    waves,
+    waterLevels: landscape.waterLevels,
+    siteMap: landscape.siteMap,
+    tops: landscape.tops,
+    trees: landscape.trees,
+    lampLight: landscape.lampLight,
     generationMilliseconds: performance.now() - started,
   };
   reply({ type: 'world', data }, [
@@ -81,6 +99,13 @@ function generate(seed: string): void {
     data.distantPositions.buffer,
     data.distantNormals.buffer,
     ...data.distantIndices.map((list) => list.buffer),
+    ...water.flatMap((piece) => [piece.positions.buffer, piece.currents.buffer, piece.indices.buffer]),
+    data.waves.buffer,
+    data.waterLevels.buffer,
+    data.siteMap.buffer,
+    data.tops.buffer,
+    data.trees.buffer,
+    data.lampLight.levels.buffer,
   ]);
 }
 
@@ -90,7 +115,7 @@ function smooth(edge0: number, edge1: number, value: number): number {
 }
 
 function updateEnvironment(request: EnvironmentRequest): void {
-  if (!heights) throw new Error('The environment was requested before any land existed');
+  if (!heights || !obstacles) throw new Error('The environment was requested before any land existed');
   const started = performance.now();
   atmosphere ??= new Atmosphere();
   const { sun, moon, moonLit } = request;
@@ -124,14 +149,16 @@ function updateEnvironment(request: EnvironmentRequest): void {
     ambient,
     directLight,
     directIsMoon,
-    terrainShadow: computeTerrainShadow(heights, light),
+    groundShadow: computeTerrainShadow(heights, light, obstacles),
+    skylineShadow: computeTerrainShadow(heights, light),
     illuminance: groundIlluminance(ambient, directLight, light.y),
     milliseconds: performance.now() - started,
   };
   reply({ type: 'environment', data }, [
     data.sky.buffer,
     data.ambient.buffer,
-    data.terrainShadow.buffer,
+    data.groundShadow.buffer,
+    data.skylineShadow.buffer,
   ]);
 }
 

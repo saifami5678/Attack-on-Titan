@@ -26,6 +26,21 @@ describe('settings', () => {
     expect(settings.timeScale).toBe(DEFAULT_SETTINGS.timeScale);
   });
 
+  it('knows who the player is and how they are seen', () => {
+    expect(sanitizeSettings({ character: 'man', view: 'first' })).toMatchObject({ character: 'man', view: 'first' });
+    expect(sanitizeSettings({ character: 'dragon', view: 7 })).toEqual(DEFAULT_SETTINGS);
+  });
+
+  it('drops the unnaturally fast movement saved before people had a visible body', () => {
+    const old = new Configuration({ walkSpeed: 3.2, sprintMultiplier: 2.2, jumpHeight: 1.1, fieldOfView: 80 });
+    expect(old.settings.walkSpeed).toBe(DEFAULT_SETTINGS.walkSpeed);
+    expect(old.settings.jumpHeight).toBe(DEFAULT_SETTINGS.jumpHeight);
+    expect(old.settings.fieldOfView).toBe(80);
+    // Settings saved by this version keep whatever the player chose.
+    const current = new Configuration({ ...DEFAULT_SETTINGS, walkSpeed: 3.2 });
+    expect(current.settings.walkSpeed).toBe(3.2);
+  });
+
   it('reports only what actually changed', () => {
     const configuration = new Configuration(null);
     const listener = vi.fn();

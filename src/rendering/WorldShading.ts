@@ -8,9 +8,10 @@ import {
   type Texture,
   type WebGLProgramParametersWithUniforms,
 } from 'three';
-import { HEIGHTMAP_SIZE } from '../world/TerrainGenerator';
+import { HEIGHTMAP_SIZE, SAMPLE_SPACING } from '../world/TerrainGenerator';
 import { SHADOW_MAP_SIZE } from '../world/TerrainShadow';
 import { REGION_SIZE } from '../world/WorldCoordinates';
+import { EDGE_RANGE, WET_RANGE } from '../world/landscape/SiteMaps';
 import { SKY_TABLE_HEIGHT, SKY_TABLE_WIDTH } from './Atmosphere';
 
 /**
@@ -32,7 +33,17 @@ export interface WorldUniforms extends Record<string, IUniform> {
   uTerrainShadowBlend: IUniform<number>;
   uSurface: IUniform<Texture>;
   uHeights: IUniform<Texture>;
+  /** What people and water did to the ground; see SiteMaps.ts. */
+  uSite: IUniform<Texture>;
+  /** Height of walls, houses and treetops above the ground; see SiteMaps.ts. */
+  uTops: IUniform<Texture>;
+  /** Trees are drawn up to this many metres away; beyond it the ground takes their colour. */
+  uTreeReach: IUniform<number>;
   uNoise: IUniform<Texture>;
+  /** Light of the street lamps per spot of the town, the square it covers, and how bright they burn. */
+  uLampMap: IUniform<Texture>;
+  uLampArea: IUniform<Vector3>;
+  uLampPower: IUniform<number>;
   /** Seconds of simulated motion (wind, drifting clouds). Stops while paused. */
   uMotionTime: IUniform<number>;
   uCloudOffset: IUniform<Vector2>;
@@ -56,7 +67,13 @@ export function createWorldUniforms(): WorldUniforms {
     uTerrainShadowBlend: { value: 1 },
     uSurface: { value: blank },
     uHeights: { value: blank },
+    uSite: { value: blank },
+    uTops: { value: blank },
+    uTreeReach: { value: 1000 },
     uNoise: { value: blank },
+    uLampMap: { value: blank },
+    uLampArea: { value: new Vector3(0, 0, 1) },
+    uLampPower: { value: 0 },
     uMotionTime: { value: 0 },
     uCloudOffset: { value: new Vector2(0, 0) },
     uCloudCover: { value: 0.45 },
@@ -110,7 +127,7 @@ float cloudCoverage( vec2 position, float blurLevel ) {
 `;
 
 /** Distance haze that takes its colour from the sky behind it. */
-const AERIAL_FUNCTIONS = /* glsl */ `
+export const AERIAL_FUNCTIONS = /* glsl */ `
 uniform vec2 uHaze;
 
 float hazeDepth( float strength, float thickness, float viewerHeight, float heightChange, float travelled ) {
@@ -119,15 +136,23 @@ float hazeDepth( float strength, float thickness, float viewerHeight, float heig
 	return strength * exp( -max( viewerHeight, 0.0 ) / thickness ) * average * travelled;
 }
 
-vec3 applyAerialPerspective( vec3 colour, vec3 worldPosition ) {
+// How much of a thing's own light survives the journey, and the light that the air adds.
+void aerialParts( vec3 worldPosition, out vec3 survives, out vec3 added ) {
 	vec3 path = worldPosition - cameraPosition;
 	float travelled = length( path );
 	vec3 direction = path / max( travelled, 1e-3 );
 	float haze = hazeDepth( uHaze.x, uHaze.y, cameraPosition.y, path.y, travelled );
 	float air = hazeDepth( 1.0, 8000.0, cameraPosition.y, path.y, travelled );
-	vec3 survives = exp( -( vec3( haze * 1.08 ) + vec3( 5.8e-6, 13.6e-6, 33.1e-6 ) * air ) );
+	survives = exp( -( vec3( haze * 1.08 ) + vec3( 5.8e-6, 13.6e-6, 33.1e-6 ) * air ) );
 	vec3 skyDirection = normalize( vec3( direction.x, max( direction.y, 0.035 ), direction.z ) );
-	return colour * survives + skyLight( skyDirection, 0.62 ) * ( 1.0 - survives );
+	added = skyLight( skyDirection, 0.62 ) * ( 1.0 - survives );
+}
+
+vec3 applyAerialPerspective( vec3 colour, vec3 worldPosition ) {
+	vec3 survives;
+	vec3 added;
+	aerialParts( worldPosition, survives, added );
+	return colour * survives + added;
 }
 `;
 
@@ -137,11 +162,13 @@ uniform sampler2D uTerrainShadow;
 uniform float uTerrainShadowBlend;
 uniform vec3 uLightDirection;
 
-float sunlightReaching( vec3 worldPosition ) {
+// "raised" is 0 for the ground, which walls and houses can shade, and 1 for rooftops and treetops.
+float sunlightReaching( vec3 worldPosition, float raised ) {
 	vec2 regionUv = worldPosition.xz / ${float(REGION_SIZE)} + 0.5;
 	vec2 shadowUv = regionUv * ${float((SHADOW_MAP_SIZE - 1) / SHADOW_MAP_SIZE)} + ${float(0.5 / SHADOW_MAP_SIZE)};
-	vec2 pair = texture2D( uTerrainShadow, shadowUv ).rg;
-	float lit = mix( pair.x, pair.y, uTerrainShadowBlend );
+	vec4 pairs = texture2D( uTerrainShadow, shadowUv );
+	vec2 blended = mix( pairs.rb, pairs.ga, uTerrainShadowBlend );
+	float lit = mix( blended.x, blended.y, raised );
 	vec2 inside = smoothstep( vec2( 0.0 ), vec2( 0.02 ), regionUv ) * smoothstep( vec2( 0.0 ), vec2( 0.02 ), 1.0 - regionUv );
 	lit = mix( 1.0, lit, inside.x * inside.y );
 	vec2 cloudPoint = worldPosition.xz + uLightDirection.xz / max( uLightDirection.y, 0.12 ) * ( CLOUD_ALTITUDE - worldPosition.y );
@@ -150,10 +177,54 @@ float sunlightReaching( vec3 worldPosition ) {
 }
 `;
 
+/** Warm light from street lamps, 0 by day. Returns light to multiply with a surface's colour. */
+export const LAMP_FUNCTIONS = /* glsl */ `
+uniform sampler2D uLampMap;
+uniform vec3 uLampArea;
+uniform float uLampPower;
+
+vec3 lampLight( vec3 worldPosition, float aboveGround ) {
+	if ( uLampPower < 0.001 ) return vec3( 0.0 );
+	vec2 place = ( worldPosition.xz - uLampArea.xy ) / uLampArea.z;
+	if ( max( abs( place.x ), abs( place.y ) ) > 0.995 ) return vec3( 0.0 );
+	float strength = textureLod( uLampMap, place * 0.5 + 0.5, 0.0 ).r;
+	float higher = ( aboveGround - 2.4 ) / 2.6;
+	return vec3( 0.062, 0.031, 0.0115 ) * strength * strength * uLampPower / ( 1.0 + max( 0.0, higher ) * higher );
+}
+
+// Sunlight that walls and paving throw back at each other. It keeps shaded streets from
+// being lit by the blue sky alone.
+vec3 streetBounce( float enclosed ) {
+	return uLightColour * max( uLightDirection.y, 0.0 ) * vec3( 1.0, 0.85, 0.66 ) * 0.04 * enclosed;
+}
+`;
+
 /** Functions describing the ground, shared by the terrain, grass and rocks so they always agree. */
 export const GROUND_FUNCTIONS = /* glsl */ `
 vec2 surfaceUv( vec2 position ) {
 	return ( position / ${float(REGION_SIZE)} + 0.5 ) * ${float((HEIGHTMAP_SIZE - 1) / HEIGHTMAP_SIZE)} + ${float(0.5 / HEIGHTMAP_SIZE)};
+}
+
+uniform sampler2D uSite;
+
+struct Site {
+	// Metres above the water; large where there is none.
+	float dry;
+	// Metres inside the edge of a road or paving; negative outside.
+	float road;
+	float paving;
+	// Tree cover, 0 to 1.
+	float canopy;
+};
+
+Site siteAt( vec2 position ) {
+	vec4 site = textureLod( uSite, surfaceUv( position ), 0.0 );
+	return Site(
+		site.r > 0.985 ? 100.0 : ( site.r - 0.5 ) * ${float(WET_RANGE)},
+		( site.g - 0.5 ) * ${float(EDGE_RANGE)},
+		( site.b - 0.5 ) * ${float(EDGE_RANGE)},
+		site.a
+	);
 }
 
 // Meadow colour varies from lush green to straw across the landscape.
@@ -166,16 +237,38 @@ vec3 meadowColour( vec4 wide, vec4 close, float flow ) {
 }
 `;
 
+/** The exact height of the drawn ground at any spot. */
+export const HEIGHT_FUNCTIONS = /* glsl */ `
+uniform highp sampler2D uHeights;
+const float HALF_REGION = ${float(REGION_SIZE / 2)};
+const float HEIGHT_SPACING = ${float(SAMPLE_SPACING)};
+const float HEIGHT_LIMIT = ${float(HEIGHTMAP_SIZE - 1.001)};
+
+// The same two triangles per square that the ground is drawn with.
+float groundHeight( vec2 p ) {
+	vec2 grid = clamp( ( p + HALF_REGION ) / HEIGHT_SPACING, vec2( 0.0 ), vec2( HEIGHT_LIMIT ) );
+	ivec2 cell = ivec2( grid );
+	vec2 f = grid - vec2( cell );
+	float east = texelFetch( uHeights, cell + ivec2( 1, 0 ), 0 ).r;
+	float south = texelFetch( uHeights, cell + ivec2( 0, 1 ), 0 ).r;
+	bool northWest = f.x + f.y <= 1.0;
+	float corner = texelFetch( uHeights, northWest ? cell : cell + ivec2( 1, 1 ), 0 ).r;
+	vec2 along = northWest ? f : vec2( 1.0 - f.y, 1.0 - f.x );
+	return corner + ( east - corner ) * along.x + ( south - corner ) * along.y;
+}
+`;
+
 export interface WorldShadingOptions {
   /** GLSL placed before main() in the fragment shader. */
   fragmentFunctions?: string;
-  /** Skips the region's mountain shadows for things outside it. */
-  distant?: boolean;
+
   /**
    * Name of a float, already calculated by the vertex shader, that says how much sunlight
    * arrives. For small things close to the viewer, which also need no haze.
    */
   sunlightFromVertex?: string;
+  /** GLSL for the amount of sunlight arriving, 0 to 1. Replaces the usual calculation. */
+  sunlight?: string;
 }
 
 function replaceOnce(source: string, search: string, replacement: string): string {
@@ -227,11 +320,12 @@ ${CLOUD_FUNCTIONS}
 ${AERIAL_FUNCTIONS}
 ${SUNLIGHT_FUNCTIONS}
 ${GROUND_FUNCTIONS}
+${LAMP_FUNCTIONS}
 ${options.fragmentFunctions ?? ''}`,
   );
 
   const lit =
-    options.sunlightFromVertex ?? (options.distant ? '1.0' : 'sunlightReaching( vWorldPoint )');
+    options.sunlightFromVertex ?? options.sunlight ?? 'sunlightReaching( vWorldPoint, 0.0 )';
   const lights = replaceOnce(
     ShaderChunk.lights_fragment_begin,
     'getDirectionalLightInfo( directionalLight, directLight );',

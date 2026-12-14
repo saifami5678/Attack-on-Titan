@@ -16,7 +16,7 @@ export class DebugPanel {
     this.root.setAttribute('aria-label', 'Debug information');
     this.addGroup('Speed', ['Frame', 'Processor', 'Graphics chip', 'Physics']);
     this.addGroup('Picture', ['Resolution', 'Draw calls', 'Triangles', 'GPU objects', 'Exposure']);
-    this.addGroup('World', ['Position', 'Cell', 'Land detail', 'Rocks', 'On ground']);
+    this.addGroup('World', ['View', 'Player', 'Body', 'Cell', 'Land detail', 'Rocks', 'Trees', 'Buildings']);
     this.addGroup('Simulation', ['Updates', 'Rate', 'Sky calculation', 'World built in']);
     this.addGroup('System', ['Memory', 'Chip']);
   }
@@ -37,8 +37,10 @@ export class DebugPanel {
   }
 
   update(status: EngineStatus, clock: SimulationClock): void {
-    const { render, position, address } = status;
+    const { render, position, address, body } = status;
     const ms = (value: number): string => `${value.toFixed(1)} ms`;
+    const place = (p: { x: number; y: number; z: number }): string =>
+      `${p.x.toFixed(1)}, ${p.y.toFixed(1)}, ${p.z.toFixed(1)}`;
     this.set('Frame', `${ms(status.frameMilliseconds)} (${status.framesPerSecond.toFixed(0)} fps)`);
     this.set('Processor', ms(status.cpuMilliseconds));
     this.set(
@@ -51,10 +53,12 @@ export class DebugPanel {
     this.set('Triangles', render.triangles.toLocaleString('en'));
     this.set('GPU objects', `${render.geometries} shapes, ${render.textures} textures`);
     this.set('Exposure', status.exposure.toFixed(2));
-    this.set(
-      'Position',
-      `${position.x.toFixed(1)}, ${position.y.toFixed(1)}, ${position.z.toFixed(1)}`,
-    );
+    this.set('View', place(position));
+    this.set('Player', body ? place(body) : 'not in the world yet');
+    if (body) {
+      const carried = { ground: 'on the ground', air: 'in the air', water: 'swimming' }[body.medium];
+      this.set('Body', body.waterDepth > 0 ? `${carried}, water ${body.waterDepth.toFixed(2)} m` : carried);
+    }
     this.set(
       'Cell',
       `${address.cellX},${address.cellZ} in region ${address.regionX},${address.regionZ}`,
@@ -64,7 +68,12 @@ export class DebugPanel {
       'Rocks',
       `${status.rocks.visible} drawn of ${status.rocks.total}, ${status.solidRocks} solid`,
     );
-    this.set('On ground', status.mode === 'play' ? (status.grounded ? 'yes' : 'no') : 'not walking');
+    this.set(
+      'Trees',
+      `${status.trees.solid} detailed of ${status.trees.total.toLocaleString('en')}, ${status.solidTrunks} solid`,
+    );
+    this.set('Buildings', `${status.solidBuildingParts.toLocaleString('en')} solid parts`);
+
     this.set('Updates', status.simulationSteps.toLocaleString('en'));
     this.set('Rate', clock.paused ? 'paused' : `${clock.rate.toFixed(0)} s per second`);
     this.set('Sky calculation', ms(status.environmentMilliseconds));

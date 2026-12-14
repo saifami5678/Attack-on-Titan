@@ -7,14 +7,14 @@ import {
   type QualityLevel,
 } from '../core/Configuration';
 import type { AppMode, Engine } from '../core/Engine';
+import { CHARACTERS, CHARACTER_LABELS } from '../people/Characters';
 import { QUALITY_PRESETS } from '../rendering/QualityPresets';
-import { button, checkbox, element, setText, slider } from './dom';
+import { button, checkbox, element, segments, setText, slider } from './dom';
 
 /** The opening screen: choose how to enter the world, and adjust settings. */
 export class MainMenu {
   readonly root: HTMLElement;
   private readonly resume: HTMLButtonElement;
-  private readonly qualityButtons = new Map<QualityLevel, HTMLButtonElement>();
   private readonly qualityNote = element('p', 'menu-note');
   private readonly seedInput = element('input', 'seed-input');
   private lastMode: AppMode = 'play';
@@ -26,8 +26,8 @@ export class MainMenu {
     this.resume = button('Continue', 'mode mode-resume', () => this.engine.setMode(this.lastMode));
     this.resume.hidden = true;
 
-    const play = this.modeButton('Play', 'Explore on foot, in first person', 'play');
-    const observe = this.modeButton('Observe', 'Fly freely and control time', 'observe');
+    const play = this.modeButton('Play', 'Walk, run, climb and swim as a person in this world', 'play');
+    const observe = this.modeButton('Observe', 'Fly freely, and become the player anywhere', 'observe');
 
     this.root = element(
       'section',
@@ -37,6 +37,7 @@ export class MainMenu {
         'menu-column',
         element('h1', 'title', element('span', 'title-first', 'TITAN'), ' WORLD'),
         element('nav', 'modes', this.resume, play, observe),
+        this.createPlayer(),
         this.createQuality(),
         this.createSeed(),
         this.createOptions(),
@@ -46,7 +47,7 @@ export class MainMenu {
     this.root.setAttribute('aria-label', 'Main menu');
 
     configuration.onChange((settings, changed) => {
-      if (changed.has('quality')) this.showQuality(settings.quality);
+      if (changed.has('quality')) this.describeQuality(settings.quality);
       if (changed.has('worldSeed')) this.seedInput.value = settings.worldSeed;
     });
     engine.events.on('modeChanged', ({ mode, hasSession }) => {
@@ -64,20 +65,47 @@ export class MainMenu {
     return node;
   }
 
+  /** Who to be, and how to see them. */
+  private createPlayer(): HTMLElement {
+    const { configuration } = this;
+    const { settings } = configuration;
+    const character = segments({
+      label: 'Who you are',
+      name: 'character',
+      choices: CHARACTERS.map((value) => ({ value, label: CHARACTER_LABELS[value] })),
+      value: settings.character,
+      onChoose: (value) => configuration.update({ character: value }),
+    });
+    const view = segments({
+      label: 'How you see the world',
+      name: 'view',
+      choices: [
+        { value: 'third', label: 'Third person' },
+        { value: 'first', label: 'First person' },
+      ],
+      value: settings.view,
+      onChoose: (value) => configuration.update({ view: value }),
+    });
+    configuration.onChange((now, changed) => {
+      if (changed.has('character')) character.set(now.character);
+      if (changed.has('view')) view.set(now.view);
+    });
+    return element('section', 'menu-section', element('h2', '', 'Player'), character.root, view.root);
+  }
+
   private createQuality(): HTMLElement {
-    const group = element('div', 'segments');
-    group.setAttribute('role', 'radiogroup');
-    group.setAttribute('aria-label', 'Graphics quality');
-    for (const level of QUALITY_LEVELS) {
-      const node = button(QUALITY_PRESETS[level].label, 'segment', () =>
-        this.configuration.update({ quality: level }),
-      );
-      node.setAttribute('role', 'radio');
-      node.dataset.quality = level;
-      this.qualityButtons.set(level, node);
-      group.append(node);
-    }
-    this.showQuality(this.configuration.settings.quality);
+    const { configuration } = this;
+    const group = segments({
+      label: 'Graphics quality',
+      name: 'quality',
+      choices: QUALITY_LEVELS.map((value) => ({ value, label: QUALITY_PRESETS[value].label })),
+      value: configuration.settings.quality,
+      onChoose: (quality) => configuration.update({ quality }),
+    });
+    configuration.onChange((settings, changed) => {
+      if (changed.has('quality')) group.set(settings.quality);
+    });
+    this.describeQuality(configuration.settings.quality);
     const automatic = checkbox(
       'Soften the picture slightly when needed to keep movement smooth',
       this.configuration.settings.automaticSharpness,
@@ -87,16 +115,13 @@ export class MainMenu {
       'section',
       'menu-section',
       element('h2', '', 'Graphics'),
-      group,
+      group.root,
       this.qualityNote,
       automatic,
     );
   }
 
-  private showQuality(current: QualityLevel): void {
-    for (const [level, node] of this.qualityButtons) {
-      node.setAttribute('aria-checked', String(level === current));
-    }
+  private describeQuality(current: QualityLevel): void {
     setText(this.qualityNote, QUALITY_PRESETS[current].description);
   }
 
@@ -175,7 +200,9 @@ export class MainMenu {
         format: (value) => `${value} min`,
         onInput: (dayLengthMinutes) => update({ dayLengthMinutes }),
       }).root,
-      checkbox('Head movement while walking', settings.headBob, (headBob) => update({ headBob })),
+      checkbox('Head movement while walking (first person)', settings.headBob, (headBob) =>
+        update({ headBob }),
+      ),
       checkbox('Invert vertical mouse movement', settings.invertMouseY, (invertMouseY) =>
         update({ invertMouseY }),
       ),
@@ -184,17 +211,19 @@ export class MainMenu {
 
   private createControls(): HTMLElement {
     const rows: [string, string][] = [
-      ['W A S D', 'Move'],
+      ['W A S D', 'Walk, swim or fly'],
       ['Mouse', 'Look around'],
-      ['Shift', 'Run, or fly faster'],
+      ['Shift', 'Run, swim faster or fly faster'],
       ['Space', 'Jump, or rise'],
+      ['C', 'First person or third person'],
+      ['V', 'Leave the body and fly, or return to it'],
+      ['B', 'Become the player where you point (Observe)'],
       ['Q / E', 'Descend / rise (Observe)'],
-      ['Wheel', 'Flight speed (Observe)'],
-      ['Left click', 'Inspect the land (Observe)'],
+      ['Wheel', 'Camera distance, or flight speed (Observe)'],
+      ['Left click', 'Inspect what you point at (Observe)'],
       ['Right click or Z', 'Zoom'],
       ['P', 'Pause or resume'],
       ['[ / ]', 'Slower / faster time'],
-      ['V', 'Switch between Play and Observe'],
       ['Esc', 'Free the mouse'],
       ['M', 'Main menu'],
       ['H / F3', 'Hide interface / debug panel'],

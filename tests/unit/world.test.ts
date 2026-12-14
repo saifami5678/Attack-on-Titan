@@ -107,11 +107,20 @@ describe('terrain geometry', () => {
 
 describe('ground rules', () => {
   it('classifies typical places sensibly', () => {
-    expect(classifyGround(150, 2, 0.1)).toBe('Meadow');
-    expect(classifyGround(300, 20, 0.1)).toBe('Mossy hillside');
-    expect(classifyGround(400, 55, 0.1)).toBe('Bare rock');
-    expect(classifyGround(GROUND_LIMITS.snowFull + 50, 10, 0.1)).toBe('Snow');
-    expect(classifyGround(150, 2, 0.97)).toBe('Loose stones');
+    const wild = { dry: 100, road: -100, paving: -100, canopy: 0 };
+    expect(classifyGround(150, 2, 0.1, wild)).toBe('Meadow');
+    expect(classifyGround(300, 20, 0.1, wild)).toBe('Mossy hillside');
+    expect(classifyGround(400, 55, 0.1, wild)).toBe('Bare rock');
+    expect(classifyGround(GROUND_LIMITS.snowFull + 50, 10, 0.1, wild)).toBe('Snow');
+    expect(classifyGround(150, 2, 0.97, wild)).toBe('Loose stones');
+  });
+
+  it('puts water, streets, roads and forests before the natural ground', () => {
+    const wild = { dry: 100, road: -100, paving: -100, canopy: 0 };
+    expect(classifyGround(150, 2, 0.1, { ...wild, dry: -1 })).toBe('Under water');
+    expect(classifyGround(150, 2, 0.1, { ...wild, paving: 1 })).toBe('Cobbled street');
+    expect(classifyGround(150, 2, 0.1, { ...wild, road: 1 })).toBe('Dirt road');
+    expect(classifyGround(150, 2, 0.1, { ...wild, canopy: 0.9 })).toBe('Forest floor');
   });
 });
 
@@ -175,7 +184,8 @@ describe('atmosphere', () => {
       expect(table.data.every(Number.isFinite)).toBe(true);
       const direct = atmosphere.sunlightAtGround(sun.y);
       const ambient = skyToAmbient(table, sun, direct);
-      if (hour === 12) expect(ambient[2]).toBeGreaterThan(ambient[0] * 1.3);
+      // Blue sky, but whitened by the clouds in it.
+      if (hour === 12) expect(ambient[2]).toBeGreaterThan(ambient[0] * 1.1);
       return groundIlluminance(ambient, direct, sun.y);
     };
     const noon = brightness(12);
@@ -199,7 +209,7 @@ describe('physics matches the visible ground', () => {
       const z = ((i * 311.77) % 3900) - 1950 + 0.71;
       const hit = physics.castRay(new Vector3(x, 3000, z), down, 5000);
       const expected = sampleHeight(fields.heights, x, z);
-      expect(hit?.isGround).toBe(true);
+      expect(hit?.thing).toBe('ground');
       if (hit && expected !== null) worst = Math.max(worst, Math.abs(hit.point.y - expected));
     }
     expect(worst).toBeLessThan(0.02);
@@ -313,6 +323,7 @@ describe('player movement', () => {
     };
     expect(climb(30)).toBeGreaterThan(6);
     expect(climb(65)).toBeLessThan(1);
+    expect(climb(54)).toBeLessThan(1);
   });
 
   it('is stopped by a boulder', () => {

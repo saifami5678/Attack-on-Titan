@@ -194,7 +194,8 @@ dd {
 
 .segments {
   display: grid;
-  grid-template-columns: repeat(3, 1fr);
+  grid-auto-flow: column;
+  grid-auto-columns: 1fr;
   border: 1px solid var(--line);
   border-radius: var(--radius);
   overflow: hidden;
@@ -336,9 +337,14 @@ dd {
   pointer-events: auto;
 }
 
-.hud.is-captured .hud-actions,
-.hud.is-captured .hint {
+.hud.is-captured .hud-actions {
   visibility: hidden;
+}
+
+.plain-button kbd {
+  margin-left: 6px;
+  color: var(--accent);
+  font-family: var(--display);
 }
 
 .hud-bottom {
@@ -357,6 +363,14 @@ dd {
   border-radius: var(--radius);
   background: var(--glass);
   text-align: center;
+}
+
+.hint {
+  transition: opacity 600ms;
+}
+
+.hint.is-gone {
+  opacity: 0;
 }
 
 .notice {

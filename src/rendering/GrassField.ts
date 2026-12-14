@@ -17,14 +17,14 @@ import {
   type Camera,
   type IUniform,
 } from 'three';
-import { HEIGHTMAP_SIZE, SAMPLE_SPACING, sampleHeight } from '../world/TerrainGenerator';
+import { sampleHeight } from '../world/TerrainGenerator';
 import { GROUND_LIMITS } from '../world/GroundRules';
-import { REGION_SIZE } from '../world/WorldCoordinates';
 import { SeededRandom } from '../world/WorldSeed';
 import type { QualityPreset } from './QualityPresets';
 import {
   CLOUD_FUNCTIONS,
   GROUND_FUNCTIONS,
+  HEIGHT_FUNCTIONS,
   SUNLIGHT_FUNCTIONS,
   applyWorldShading,
   replaceOnce,
@@ -93,7 +93,6 @@ function buildPatch(bladeCount: number, segments: number): InstancedBufferGeomet
 const GRASS_VERTEX_FUNCTIONS = /* glsl */ `
 attribute vec4 aRoot;
 attribute vec3 aPatch;
-uniform highp sampler2D uHeights;
 uniform sampler2D uSurface;
 uniform sampler2D uNoise;
 uniform float uMotionTime;
@@ -103,19 +102,7 @@ varying vec3 vGrassColour;
 varying float vGrassHeight;
 varying vec3 vGrassNormal;
 ${GROUND_FUNCTIONS}
-
-// The same two triangles per square that the ground is drawn with.
-float groundHeight( vec2 p ) {
-	vec2 grid = clamp( ( p + ${(REGION_SIZE / 2).toFixed(1)} ) / ${SAMPLE_SPACING.toFixed(1)}, vec2( 0.0 ), vec2( ${(HEIGHTMAP_SIZE - 1.001).toFixed(3)} ) );
-	ivec2 cell = ivec2( grid );
-	vec2 f = grid - vec2( cell );
-	float east = texelFetch( uHeights, cell + ivec2( 1, 0 ), 0 ).r;
-	float south = texelFetch( uHeights, cell + ivec2( 0, 1 ), 0 ).r;
-	bool northWest = f.x + f.y <= 1.0;
-	float corner = texelFetch( uHeights, northWest ? cell : cell + ivec2( 1, 1 ), 0 ).r;
-	vec2 along = northWest ? f : vec2( 1.0 - f.y, 1.0 - f.x );
-	return corner + ( east - corner ) * along.x + ( south - corner ) * along.y;
-}
+${HEIGHT_FUNCTIONS}
 `;
 
 const GRASS_LIGHT_FUNCTIONS = /* glsl */ `
@@ -149,6 +136,10 @@ const GRASS_PLACEMENT = /* glsl */ `
 	growth *= 1.0 - smoothstep( 0.62, 0.82, surface.z );
 	growth *= 1.0 - smoothstep( ${GROUND_LIMITS.alpineStart.toFixed(1)}, ${GROUND_LIMITS.alpineFull.toFixed(1)}, rootHeight );
 	growth *= smoothstep( 0.12, 0.42, tufts.r + close.b * 0.35 );
+	// No grass on streets and in water, little on trodden roads and beneath dense trees.
+	Site site = siteAt( root );
+	growth *= ( 1.0 - smoothstep( -0.35, 0.1, site.paving ) ) * ( 1.0 - smoothstep( -0.9, 0.25, site.road + ( tufts.r - 0.5 ) * 1.6 ) );
+	growth *= smoothstep( 0.12, 0.6, site.dry ) * ( 1.0 - 0.82 * smoothstep( 0.25, 0.8, site.canopy ) );
 
 	// Blades beyond the detailed range are fewer but wider, changing over gradually.
 	float thinning = smoothstep( uGrassFade.x * 0.45, uGrassFade.x, away );
@@ -183,7 +174,9 @@ const GRASS_COLOUR = /* glsl */ `
 	vGrassColour = meadow * mix( 0.85, 1.75, along ) * mix( 0.78, 1.25, variety );
 	vGrassColour = mix( vGrassColour, vec3( 0.23, 0.2, 0.09 ), step( 0.93, variety ) * 0.6 * along );
 	vGrassHeight = along;
-	vGrassSunlight = sunlightReaching( vec3( root.x, rootHeight, root.y ) );
+	// Light beneath trees is dim and green.
+	vGrassColour *= mix( vec3( 1.0 ), vec3( 1.2, 1.15, 0.75 ), site.canopy );
+	vGrassSunlight = sunlightReaching( vec3( root.x, rootHeight, root.y ), 0.0 ) * ( 1.0 - 0.3 * site.canopy );
 `;
 
 interface PatchLayer {
@@ -289,6 +282,7 @@ export class GrassField {
         /* glsl */ `
 	float rootShade = mix( 0.5, 1.0, smoothstep( 0.0, 0.6, vGrassHeight ) );
 	reflectedLight.indirectDiffuse *= rootShade;
+	reflectedLight.indirectDiffuse += diffuseColor.rgb * rootShade * lampLight( vWorldPoint, 0.0 );
 	reflectedLight.directDiffuse *= mix( 0.6, 1.0, rootShade );
 	// Blades glow when the sun is behind them, because thin leaves let light through.
 	#if NUM_DIR_LIGHTS > 0

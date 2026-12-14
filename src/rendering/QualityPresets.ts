@@ -21,13 +21,33 @@ export interface QualityPreset {
   /** Larger keeps detailed land further away. */
   terrainDetail: number;
   rockDistance: number;
+  /** Metres within which trees show every branch. */
+  detailedTreeDistance: number;
+  /** Metres within which trees are solid shapes; beyond it they are flat pictures. */
+  solidTreeDistance: number;
+  /** Metres beyond which trees are only a colour on the ground. */
+  treeDistance: number;
+  /** Pixels per side of each flat picture of a tree. */
+  treePictureSize: number;
+  /** Metres within which houses show every beam and window frame. */
+  detailedHouseDistance: number;
+  /** Metres within which houses still show timber and shutters. */
+  plainHouseDistance: number;
+  /** Metres within which the great wall, the hall and the bridge show every stone bracket and step. */
+  landmarkDistance: number;
+  /** Metres beyond which lamps, barrels and market stalls are not drawn. */
+  propDistance: number;
   /** Sharpness of ground textures seen at a shallow angle. */
   anisotropy: number;
   groundTextureSize: number;
+  /** Pixels per side of the picture that a person's skin and clothes are read from. */
+  personTextureSize: number;
   /** Blend two texture sizes for a less repetitive ground. */
   richGround: boolean;
   bloom: boolean;
   contactShading: boolean;
+  /** How carefully water looks for the hills and walls it reflects. */
+  mirrorSteps: number;
 }
 
 export const QUALITY_PRESETS: Readonly<Record<QualityLevel, QualityPreset>> = {
@@ -44,11 +64,21 @@ export const QUALITY_PRESETS: Readonly<Record<QualityLevel, QualityPreset>> = {
     cloudResolution: 1024,
     terrainDetail: 0.8,
     rockDistance: 420,
+    detailedTreeDistance: 14,
+    solidTreeDistance: 42,
+    treeDistance: 1300,
+    treePictureSize: 96,
+    detailedHouseDistance: 22,
+    plainHouseDistance: 95,
+    landmarkDistance: 25,
+    propDistance: 90,
     anisotropy: 2,
     groundTextureSize: 512,
+    personTextureSize: 1024,
     richGround: false,
     bloom: false,
     contactShading: false,
+    mirrorSteps: 11,
   },
   balanced: {
     label: 'Balanced',
@@ -63,11 +93,21 @@ export const QUALITY_PRESETS: Readonly<Record<QualityLevel, QualityPreset>> = {
     cloudResolution: 1536,
     terrainDetail: 1.2,
     rockDistance: 800,
+    detailedTreeDistance: 45,
+    solidTreeDistance: 115,
+    treeDistance: 2400,
+    treePictureSize: 128,
+    detailedHouseDistance: 50,
+    plainHouseDistance: 200,
+    landmarkDistance: 90,
+    propDistance: 220,
     anisotropy: 4,
     groundTextureSize: 1024,
+    personTextureSize: 2048,
     richGround: true,
     bloom: true,
     contactShading: false,
+    mirrorSteps: 22,
   },
   high: {
     label: 'High Quality',
@@ -82,10 +122,20 @@ export const QUALITY_PRESETS: Readonly<Record<QualityLevel, QualityPreset>> = {
     cloudResolution: 2048,
     terrainDetail: 1.8,
     rockDistance: 1600,
+    detailedTreeDistance: 80,
+    solidTreeDistance: 190,
+    treeDistance: 4200,
+    treePictureSize: 192,
+    detailedHouseDistance: 85,
+    plainHouseDistance: 340,
+    landmarkDistance: 180,
+    propDistance: 420,
     anisotropy: 8,
     groundTextureSize: 1024,
+    personTextureSize: 2048,
     richGround: true,
     bloom: true,
     contactShading: true,
+    mirrorSteps: 34,
   },
 };

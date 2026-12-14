@@ -1,37 +1,33 @@
 import { Vector3 } from 'three';
 import { InputManager, type TapAction } from '../input/InputManager';
 import { PhysicsManager, initialisePhysics } from '../physics/PhysicsManager';
+import { TreeTrunks } from '../physics/TreeTrunks';
+import type { Medium } from '../people/HumanMotion';
+import { Embodiment, type Look } from '../player/Embodiment';
+import { findLandingSpot } from '../player/LandingSpot';
 import { ObserverController } from '../player/ObserverController';
-import { EYE_HEIGHT, PlayerController } from '../player/PlayerController';
+import { PlayerController, type MoveIntent } from '../player/PlayerController';
+import { ViewGlide } from '../player/ViewGlide';
 import { AdaptiveResolution } from '../rendering/AdaptiveResolution';
 import { CameraRig } from '../rendering/Camera';
 import { QUALITY_PRESETS, type QualityPreset } from '../rendering/QualityPresets';
 import { Renderer, type RenderStatistics } from '../rendering/Renderer';
 import { SimulationClock } from '../simulation/SimulationClock';
 import { SimulationManager } from '../simulation/SimulationManager';
-import type { GroundKind } from '../world/GroundRules';
-import { REGION_SIZE, regionAddressAt, type RegionAddress } from '../world/WorldCoordinates';
+import { regionAddressAt, type RegionAddress } from '../world/WorldCoordinates';
 import { WorldManager } from '../world/WorldManager';
 import {
+  SETTING_RANGES,
   TIME_SCALE_STEPS,
+  clamp,
   type Configuration,
   type GameSettings,
 } from './Configuration';
 import { EventBus } from './EventBus';
 import { GameLoop } from './GameLoop';
+import { inspectAlong, type InspectionReport } from './Inspector';
 
 export type AppMode = 'menu' | 'play' | 'observe';
-
-export interface InspectionReport {
-  object: 'ground' | 'rock';
-  x: number;
-  z: number;
-  height: number;
-  distance: number;
-  slopeDegrees: number | null;
-  kind: GroundKind | null;
-  address: RegionAddress;
-}
 
 export interface EngineEvents {
   modeChanged: { mode: AppMode; hasSession: boolean };
@@ -54,11 +50,17 @@ export interface EngineStatus {
   graphicsChip: string;
   terrainLevels: number[];
   rocks: { visible: number; total: number };
+  trees: { solid: number; total: number };
   solidRocks: number;
+  solidBuildingParts: number;
+  solidTrunks: number;
   generationMilliseconds: number;
   environmentMilliseconds: number;
   simulationSteps: number;
+  /** Where the view is. */
   position: { x: number; y: number; z: number };
+  /** Where the player's feet are, also while observing. */
+  body: { x: number; y: number; z: number; facingDegrees: number; medium: Medium; waterDepth: number } | null;
   /** Height above the ground, or null outside the region. */
   clearance: number | null;
   address: RegionAddress;
@@ -71,8 +73,12 @@ export interface EngineStatus {
 /** Simulated start: a late-spring morning. */
 const START_HOUR = 9.25;
 const START_DAY_OF_YEAR = 52;
-/** How far the observer's inspection tool can reach. */
-const INSPECT_RANGE = 6000;
+/** The person in the main menu stands this far ahead and to the right of the view. */
+const PORTRAIT = { ahead: 3.3, aside: 1.05, height: 1.42 };
+/** Hands off the controls. */
+const STAND_STILL: MoveIntent = { strafe: 0, advance: 0, sprint: false };
+/** The observer keeps this far above water. */
+const ABOVE_WATER = 0.35;
 
 /** Connects every system and decides what happens on each step and each frame. */
 export class Engine {
@@ -85,14 +91,18 @@ export class Engine {
   private readonly input: InputManager;
   private readonly loop: GameLoop;
   private readonly observer = new ObserverController();
+  private readonly body: Embodiment;
+  private readonly glide = new ViewGlide();
   private readonly sharpness = new AdaptiveResolution();
   private physics: PhysicsManager | null = null;
+  private trunks: TreeTrunks | null = null;
   private player: PlayerController | null = null;
 
   private currentMode: AppMode = 'menu';
   private hasSession = false;
   private building = false;
-  private qualityChange: Promise<void> = Promise.resolve();
+  /** Changes of graphics quality and character, one after the other. */
+  private pendingChange: Promise<void> = Promise.resolve();
 
   private readonly eye = new Vector3(0, 300, 0);
   private menuSeconds = 0;
@@ -118,6 +128,7 @@ export class Engine {
     this.simulation = new SimulationManager(this.clock);
     this.world = new WorldManager(this.clock, (error) => this.fail(error));
     this.simulation.addSystem(this.world);
+    this.body = new Embodiment(this.world);
 
     this.renderer = new Renderer(canvas, () =>
       this.fail(new Error('The graphics chip was reset. Please reload the page.')),
@@ -169,26 +180,34 @@ export class Engine {
     if (this.building) return;
     this.building = true;
     this.loop.stop();
-    const seed = this.configuration.settings.worldSeed;
+    const { worldSeed: seed, character } = this.configuration.settings;
     try {
-      await this.world.build(seed, this.preset, (fraction, stage) =>
-        this.events.emit('buildProgress', { fraction, stage }),
-      );
+      await Promise.all([
+        this.world.build(seed, this.preset, (fraction, stage) =>
+          this.events.emit('buildProgress', { fraction, stage }),
+        ),
+        this.body.dress(character, this.preset),
+      ]);
       this.player?.dispose();
       this.physics?.dispose();
       this.physics = new PhysicsManager();
       this.world.addToPhysics(this.physics);
+      this.trunks = new TreeTrunks(this.physics, this.world.treeIndex);
 
       const start = this.world.findStartingPlace();
       this.player = new PlayerController(this.physics, start.position);
+      this.trunks.update(start.position.x, start.position.z);
       // The first step registers all solid objects so nothing can be fallen through.
       this.physics.step(1 / 60);
       this.rig.yaw = start.yaw;
       this.rig.pitch = 0.03;
       this.observer.teleport(start.position.clone().add(new Vector3(0, 26, 0)));
-      this.menuAnchor = start.position.clone();
+      // In the menu, the player stands a little turned aside and looks at the viewer.
+      this.body.enter(this.physics, this.player, start.yaw + Math.PI - 0.5);
+      this.placeMenuView(start.position, start.yaw);
       this.menuYaw = start.yaw;
       this.menuSeconds = 0;
+      this.glide.stop();
       this.hasSession = false;
       this.setMode('menu');
       this.events.emit('worldReady', { seed });
@@ -198,19 +217,36 @@ export class Engine {
     this.loop.start();
   }
 
+  /** The view of the main menu: the player in front of the land they are about to explore. */
+  private placeMenuView(feet: Vector3, yaw: number): void {
+    const { ahead, aside, height } = PORTRAIT;
+    const x = feet.x + Math.sin(yaw) * ahead - Math.cos(yaw) * aside;
+    const z = feet.z + Math.cos(yaw) * ahead + Math.sin(yaw) * aside;
+    const ground = this.world.heightAt(x, z) ?? feet.y;
+    this.menuAnchor.set(x, Math.max(ground + 0.9, feet.y + height), z);
+  }
+
+  /**
+   * Opens the menu, flies freely or returns to the player's body, which stays in the world
+   * wherever it was left.
+   */
   setMode(mode: AppMode): void {
     const previous = this.currentMode;
     if (mode !== 'menu' && !this.player) return;
+    const fresh = !this.hasSession;
     if (mode === 'observe' && previous === 'play') {
-      this.observer.teleport(this.eye.clone());
-    } else if (mode === 'observe' && !this.hasSession) {
+      this.stepOutOfBody();
+    } else if (mode === 'observe' && fresh) {
       this.rig.yaw = this.menuYaw;
       this.rig.pitch = -0.08;
-    } else if (mode === 'play' && previous === 'observe') {
-      this.placePlayerBelowObserver();
-    } else if (mode === 'play' && !this.hasSession) {
+    } else if (mode === 'play' && fresh) {
       this.rig.yaw = this.menuYaw;
-      this.rig.pitch = 0.03;
+      this.rig.pitch = -0.04;
+      this.body.turnTo(this.menuYaw);
+      this.body.resetCamera();
+      this.glide.begin(this.eye, 1.3);
+    } else if (mode === 'play' && previous === 'observe') {
+      this.glideToBody();
     }
     if (mode !== 'menu') this.hasSession = true;
     this.currentMode = mode;
@@ -220,17 +256,47 @@ export class Engine {
     if (mode !== 'menu') void this.input.capture();
   }
 
-  private placePlayerBelowObserver(): void {
-    const { position } = this.observer;
-    const limit = REGION_SIZE / 2 - 20;
-    const x = Math.min(limit, Math.max(-limit, position.x));
-    const z = Math.min(limit, Math.max(-limit, position.z));
-    const ground = this.world.heightAt(x, z);
-    if (ground === null || !this.player || !this.physics) return;
-    // Look for a rock underneath too, so the player lands on it and not inside it.
-    const from = new Vector3(x, Math.max(position.y, ground + 12), z);
-    const hit = this.physics.castRay(from, new Vector3(0, -1, 0), 4000, this.player.bodyCollider);
-    this.player.teleport(new Vector3(x, (hit ? hit.point.y : ground) + 0.05, z));
+  /** Rises a little behind the body, so that the observer does not start inside its head. */
+  private stepOutOfBody(): void {
+    const from = this.eye.clone();
+    const back = new Vector3(Math.sin(this.rig.yaw), 0.35, Math.cos(this.rig.yaw)).normalize();
+    const reach = this.configuration.settings.view === 'first' ? 3.2 : 1.5;
+    const clear = this.physics?.freeDistance(from, back, reach, 0.3, this.player?.bodyCollider) ?? 0;
+    this.observer.teleport(from.clone().addScaledVector(back, clear));
+    this.glide.begin(from, 0.7);
+  }
+
+  /** Flies the view from wherever it is to the player. */
+  private glideToBody(): void {
+    if (!this.player) return;
+    const distance = this.eye.distanceTo(this.player.position);
+    const level = clamp(this.rig.pitch, -0.16, 0.1);
+    this.body.resetCamera();
+    this.glide.begin(this.eye, 0.9 + Math.min(1.4, distance / 500), level - this.rig.pitch);
+  }
+
+  /** Puts the player where the observer is pointing, and looks through them from then on. */
+  becomePlayer(): void {
+    const { player, physics } = this;
+    if (this.currentMode !== 'observe' || !player || !physics) return;
+    const spot = findLandingSpot(this.world, physics, this.eye, this.rig.forward, player.bodyCollider);
+    if (!spot) {
+      this.events.emit('notice', 'There is no land there. Point at the ground inside the region.');
+      return;
+    }
+    // Trees become solid only near the player, so do that before looking for room to stand.
+    this.trunks?.update(spot.x, spot.z);
+    physics.step(1 / 60);
+    player.teleport(physics.findRoom(spot, player.bodyCollider));
+    this.body.moved(this.rig.yaw);
+    this.setMode('play');
+  }
+
+  /** Switches between looking through the player's eyes and following behind them. */
+  changeView(): void {
+    const view = this.configuration.settings.view === 'first' ? 'third' : 'first';
+    this.configuration.update({ view });
+    this.events.emit('notice', view === 'first' ? 'First person' : 'Third person');
   }
 
   togglePause(): void {
@@ -260,22 +326,34 @@ export class Engine {
     if (changed.has('dayLengthMinutes')) {
       this.clock.setRealSecondsPerDay(settings.dayLengthMinutes * 60);
     }
+    if (changed.has('view') && this.currentMode === 'play') {
+      this.body.resetCamera();
+      this.glide.begin(this.eye, 0.45);
+    }
+    if (changed.has('character')) {
+      this.queueChange(() => this.body.dress(settings.character, this.preset));
+    }
     if (changed.has('quality')) {
-      const preset = this.preset;
+      const { preset } = this;
       this.events.emit('notice', `Switching to ${preset.label}...`);
-      // Changes queue up, so quick repeated clicks are applied in order.
-      this.qualityChange = this.qualityChange
-        .then(() => this.world.changeQuality(preset))
-        .then(() => {
-          this.sharpness.reset();
-          this.applyRenderSize();
-          this.events.emit('notice', `Graphics: ${preset.label}`);
-        })
-        .catch((error: unknown) => this.fail(error));
+      this.queueChange(async () => {
+        await this.world.changeQuality(preset);
+        await this.body.dress(this.configuration.settings.character, preset);
+        this.sharpness.reset();
+        this.applyRenderSize();
+        this.events.emit('notice', `Graphics: ${preset.label}`);
+      });
     } else if (changed.has('renderScale') || changed.has('automaticSharpness')) {
       this.sharpness.reset();
       this.applyRenderSize();
     }
+  }
+
+  /** Changes wait for each other, so quick repeated clicks are applied in order. */
+  private queueChange(change: () => Promise<void>): void {
+    this.pendingChange = this.pendingChange
+      .then(change)
+      .catch((error: unknown) => this.fail(error));
   }
 
   private handleTap(action: TapAction): void {
@@ -305,6 +383,12 @@ export class Engine {
       case 'switchMode':
         this.setMode(this.currentMode === 'play' ? 'observe' : 'play');
         break;
+      case 'becomePlayer':
+        this.becomePlayer();
+        break;
+      case 'changeView':
+        if (this.currentMode === 'play') this.changeView();
+        break;
       case 'inspect':
         if (this.currentMode === 'observe') this.inspect();
         break;
@@ -314,28 +398,17 @@ export class Engine {
   /** Reports what the observer is pointing at. */
   inspect(): void {
     if (!this.physics) return;
-    const hit = this.physics.castRay(
+    const report = inspectAlong(
+      this.world,
+      this.physics,
       this.eye,
       this.rig.forward,
-      INSPECT_RANGE,
       this.player?.bodyCollider,
     );
-    if (!hit) {
-      this.events.emit('inspected', null);
+    this.events.emit('inspected', report);
+    if (!report) {
       this.events.emit('notice', 'Nothing there to inspect. Aim at land inside the region.');
-      return;
     }
-    const ground = this.world.describeGround(hit.point.x, hit.point.z);
-    this.events.emit('inspected', {
-      object: hit.isGround ? 'ground' : 'rock',
-      x: hit.point.x,
-      z: hit.point.z,
-      height: hit.point.y,
-      distance: hit.distance,
-      slopeDegrees: ground?.slopeDegrees ?? null,
-      kind: ground?.kind ?? null,
-      address: regionAddressAt(hit.point.x, hit.point.z),
-    });
   }
 
   /** The world holds still behind the menu once you have started exploring. */
@@ -347,21 +420,25 @@ export class Engine {
     if (this.frozen) return;
     this.simulation.step(seconds);
     // The player's body is part of the simulated world, so pausing holds it too.
-    if (this.currentMode !== 'play' || this.clock.paused || !this.player || !this.physics) return;
+    if (this.clock.paused || !this.player || !this.physics) return;
     const started = performance.now();
     const { settings } = this.configuration;
-    this.player.step(
-      seconds,
-      {
-        strafe: this.input.axis('left', 'right'),
-        advance: this.input.axis('back', 'forward'),
-        sprint: this.input.isHeld('sprint'),
-      },
-      this.rig.yaw,
-      settings,
-    );
+    // Left alone, the body stays behind and keeps standing or floating by itself.
+    const intent: MoveIntent =
+      this.currentMode === 'play'
+        ? {
+            strafe: this.input.axis('left', 'right'),
+            advance: this.input.axis('back', 'forward'),
+            sprint: this.input.isHeld('sprint'),
+            facesTravel: settings.view === 'third',
+          }
+        : STAND_STILL;
+    const before = this.player.position;
+    const water = this.world.waterLevelAt(before.x, before.z);
+    this.player.step(seconds, intent, this.rig.yaw, settings, water);
     this.physics.step(seconds);
     const { x, z } = this.player.position;
+    this.trunks?.update(x, z);
     this.player.keepAbove(this.world.heightAt(x, z));
     this.physicsMilliseconds =
       this.physicsMilliseconds * 0.95 + (performance.now() - started) * 0.05;
@@ -400,23 +477,23 @@ export class Engine {
         // At night, too, the land would otherwise be lost against a moonlit sky.
         relief: Math.max(lighting.relief, nightAmount * 0.55),
       },
-      (webgl) => this.world.paintClouds(webgl, this.eye, seconds),
+      (webgl) => this.world.prepare(webgl, this.eye, seconds),
     );
     this.cpuMilliseconds = this.cpuMilliseconds * 0.9 + (performance.now() - started) * 0.1;
   }
 
   private updateViewer(seconds: number, blend: number): void {
     const { settings } = this.configuration;
+    // The body moves with the simulation, so it holds still whenever that does.
+    const moving = this.frozen || this.clock.paused ? 0 : seconds;
+    const between = this.clock.paused ? 1 : blend;
     if (this.currentMode === 'menu') {
-      if (!this.hasSession) {
-        // A slow drift over the starting valley behind the main menu.
-        this.menuSeconds += seconds;
-        this.rig.yaw = this.menuYaw + Math.sin(this.menuSeconds * 0.035) * 0.22;
-        this.rig.pitch = 0.015;
-        this.eye.copy(this.menuAnchor);
-        this.eye.x += Math.sin(this.menuSeconds * 0.05) * 5;
-        this.eye.y += EYE_HEIGHT + 1.1;
-        this.rig.setFieldOfView(58);
+      if (this.hasSession) {
+        // Everything holds still, but somebody who was just chosen still has to take their pose.
+        this.body.update(0, between, null, 'third');
+        this.body.showTo(this.eye);
+      } else {
+        this.showMenuView(seconds, between);
       }
       this.rig.apply(this.eye);
       return;
@@ -436,8 +513,15 @@ export class Engine {
     this.rig.turn(look.yaw, look.pitch);
 
     const wheel = this.input.takeWheel();
-    if (this.currentMode === 'play' && this.player) {
-      this.player.eyePosition(this.clock.paused ? 1 : blend, seconds, settings.headBob, this.eye);
+    if (this.currentMode === 'play') {
+      if (wheel !== 0 && settings.view === 'third') {
+        const { min, max } = SETTING_RANGES.cameraDistance;
+        const cameraDistance = clamp(settings.cameraDistance * Math.pow(0.88, wheel), min, max);
+        this.configuration.update({ cameraDistance });
+      }
+      const direction: Look = { yaw: this.rig.yaw, pitch: this.rig.pitch };
+      this.body.update(moving, between, direction, settings.view);
+      this.body.viewpoint(seconds, direction, this.configuration.settings, this.eye);
     } else {
       if (wheel !== 0) {
         const observerSpeed = ObserverController.adjustSpeed(settings.observerSpeed, wheel);
@@ -458,11 +542,48 @@ export class Engine {
         this.rig.yaw,
         this.rig.pitch,
         this.configuration.settings.observerSpeed,
-        (x, z) => this.world.heightAt(x, z),
+        (x, z) => this.lowestAt(x, z),
       );
+      this.body.update(moving, between, null, 'third');
       this.eye.copy(this.observer.position);
     }
+    if (this.glide.active) {
+      this.rig.turn(0, this.glide.apply(seconds, this.eye));
+      // The straight way may lead through a hill.
+      this.eye.y = Math.max(this.eye.y, this.lowestAt(this.eye.x, this.eye.z) ?? -Infinity);
+    }
+    this.body.showTo(this.eye);
     this.rig.apply(this.eye);
+  }
+
+  /** Behind the main menu: the person one is about to become, and the land behind them. */
+  private showMenuView(seconds: number, between: number): void {
+    this.menuSeconds += seconds;
+    this.rig.yaw = this.menuYaw + Math.sin(this.menuSeconds * 0.09) * 0.02;
+    this.rig.pitch = -0.02;
+    this.eye.copy(this.menuAnchor);
+    this.eye.x += Math.sin(this.menuSeconds * 0.11) * 0.07;
+    this.eye.y += Math.sin(this.menuSeconds * 0.07) * 0.03;
+    this.rig.setFieldOfView(58);
+    const feet = this.player?.position ?? this.eye;
+    const yaw = Math.atan2(feet.x - this.eye.x, feet.z - this.eye.z);
+    this.body.update(seconds, between, { yaw, pitch: -0.02 }, 'third');
+    this.body.showTo(this.eye);
+  }
+
+  /** The lowest the view may go: just above the ground, or above the water. */
+  private lowestAt(x: number, z: number): number | null {
+    const ground = this.world.heightAt(x, z);
+    if (ground === null) return null;
+    const water = this.world.waterLevelAt(x, z);
+    return water === null ? ground + 0.2 : Math.max(ground + 0.2, water + ABOVE_WATER);
+  }
+
+  private get bodyStatus(): EngineStatus['body'] {
+    if (!this.player) return null;
+    const { position, medium, waterDepth } = this.player;
+    const facingDegrees = (((-this.body.yaw * 180) / Math.PI) % 360 + 360) % 360;
+    return { x: position.x, y: position.y, z: position.z, facingDegrees, medium, waterDepth };
   }
 
   get status(): EngineStatus {
@@ -477,11 +598,15 @@ export class Engine {
       graphicsChip: this.chipName,
       terrainLevels: this.world.terrainLevelCounts,
       rocks: this.world.rockCounts,
+      trees: this.world.treeCounts,
       solidRocks: this.physics?.solidRocks ?? 0,
+      solidBuildingParts: this.physics?.solidBuildingParts ?? 0,
+      solidTrunks: this.trunks?.count ?? 0,
       generationMilliseconds: this.world.generationMilliseconds,
       environmentMilliseconds: this.world.environmentMilliseconds,
       simulationSteps: this.simulation.stepCount,
       position: { x: this.eye.x, y: this.eye.y, z: this.eye.z },
+      body: this.bodyStatus,
       clearance: ground === null ? null : this.eye.y - ground,
       address: regionAddressAt(this.eye.x, this.eye.z),
       headingDegrees: this.rig.headingDegrees,

@@ -4,12 +4,27 @@
  * Saved settings come from disk and may be old or damaged, so they always pass
  * through `sanitizeSettings` before the rest of the app sees them.
  */
+import { CHARACTERS, type Character } from '../people/Characters';
+
 export const QUALITY_LEVELS = ['performance', 'balanced', 'high'] as const;
 export type QualityLevel = (typeof QUALITY_LEVELS)[number];
 
+/** Seeing through the player's own eyes, or from behind their shoulder. */
+export const VIEWS = ['third', 'first'] as const;
+export type View = (typeof VIEWS)[number];
+
+/** Increase this when the meaning of a saved setting changes, and adapt `upgradeSettings`. */
+const SETTINGS_VERSION = 2;
+
 export interface GameSettings {
+  settingsVersion: number;
   /** Text that determines the entire world. The same seed gives the same land. */
   worldSeed: string;
+  /** Who the player is. */
+  character: Character;
+  view: View;
+  /** Metres between the body and the camera that follows it. */
+  cameraDistance: number;
   quality: QualityLevel;
   /** Fraction of the screen's real resolution to draw at. Null = use the preset's value. */
   renderScale: number | null;
@@ -35,7 +50,11 @@ export interface GameSettings {
 }
 
 export const DEFAULT_SETTINGS: Readonly<GameSettings> = Object.freeze({
+  settingsVersion: SETTINGS_VERSION,
   worldSeed: 'TITAN-001',
+  character: 'woman',
+  view: 'third',
+  cameraDistance: 3.2,
   quality: 'performance',
   renderScale: null,
   automaticSharpness: true,
@@ -43,9 +62,10 @@ export const DEFAULT_SETTINGS: Readonly<GameSettings> = Object.freeze({
   mouseSensitivity: 1,
   invertMouseY: false,
   headBob: true,
-  walkSpeed: 3.2,
-  sprintMultiplier: 2.2,
-  jumpHeight: 1.1,
+  // What a fit adult really does: a brisk walk, a run one can keep up for a while, a good jump.
+  walkSpeed: 1.5,
+  sprintMultiplier: 3.4,
+  jumpHeight: 0.5,
   observerSpeed: 40,
   timeScale: 1,
   dayLengthMinutes: 24,
@@ -58,10 +78,11 @@ export interface NumericRange {
 }
 
 export const SETTING_RANGES = {
+  cameraDistance: { min: 1.6, max: 8 },
   renderScale: { min: 0.4, max: 1 },
   fieldOfView: { min: 50, max: 100 },
   mouseSensitivity: { min: 0.2, max: 3 },
-  walkSpeed: { min: 1, max: 8 },
+  walkSpeed: { min: 0.8, max: 8 },
   sprintMultiplier: { min: 1, max: 4 },
   jumpHeight: { min: 0.3, max: 3 },
   observerSpeed: { min: 2, max: 600 },
@@ -88,6 +109,23 @@ function readBoolean(value: unknown, fallback: boolean): boolean {
   return typeof value === 'boolean' ? value : fallback;
 }
 
+function readChoice<T extends string>(value: unknown, choices: readonly T[], fallback: T): T {
+  return choices.includes(value as T) ? (value as T) : fallback;
+}
+
+/** Adapts settings saved by an earlier version of the app. */
+export function upgradeSettings(saved: unknown): unknown {
+  if (typeof saved !== 'object' || saved === null) return saved;
+  const settings = { ...(saved as Record<string, unknown>) };
+  if (settings.settingsVersion !== SETTINGS_VERSION) {
+    // Before there was a visible body, people walked much faster and jumped much higher.
+    delete settings.walkSpeed;
+    delete settings.sprintMultiplier;
+    delete settings.jumpHeight;
+  }
+  return settings;
+}
+
 export function normalizeSeed(value: string): string {
   const trimmed = value.trim().slice(0, MAX_SEED_LENGTH);
   return trimmed.length > 0 ? trimmed : DEFAULT_SETTINGS.worldSeed;
@@ -99,10 +137,12 @@ export function sanitizeSettings(input: unknown): GameSettings {
   const d = DEFAULT_SETTINGS;
   const r = SETTING_RANGES;
   return {
+    settingsVersion: SETTINGS_VERSION,
     worldSeed: typeof raw.worldSeed === 'string' ? normalizeSeed(raw.worldSeed) : d.worldSeed,
-    quality: QUALITY_LEVELS.includes(raw.quality as QualityLevel)
-      ? (raw.quality as QualityLevel)
-      : d.quality,
+    character: readChoice(raw.character, CHARACTERS, d.character),
+    view: readChoice(raw.view, VIEWS, d.view),
+    cameraDistance: readNumber(raw.cameraDistance, d.cameraDistance, r.cameraDistance),
+    quality: readChoice(raw.quality, QUALITY_LEVELS, d.quality),
     renderScale:
       typeof raw.renderScale === 'number' ? readNumber(raw.renderScale, 1, r.renderScale) : null,
     automaticSharpness: readBoolean(raw.automaticSharpness, d.automaticSharpness),
@@ -130,8 +170,9 @@ export class Configuration {
   private current: GameSettings;
   private readonly listeners = new Set<SettingsListener>();
 
-  constructor(initial: unknown) {
-    this.current = sanitizeSettings(initial);
+  /** @param saved settings as they were stored, possibly by an earlier version */
+  constructor(saved: unknown) {
+    this.current = sanitizeSettings(upgradeSettings(saved));
   }
 
   get settings(): Readonly<GameSettings> {

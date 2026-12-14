@@ -1,6 +1,7 @@
 import { HEIGHTMAP_SIZE, SAMPLE_SPACING, sampleHeight, sampleSlopeDegrees } from './TerrainGenerator';
 import type { TerrainFields } from './TerrainGenerator';
 import { REGION_SIZE } from './WorldCoordinates';
+import type { Landscape } from './landscape/Landscape';
 import { WorldSeed } from './WorldSeed';
 
 export const ROCK_VARIANTS = 4;
@@ -11,14 +12,33 @@ export const ROCK_STRIDE = 8;
 /** No rocks this close to the player's starting point. */
 const CLEARING_RADIUS = 9;
 
-/** Decides where boulders lie. The same seed always gives the same boulders. */
-export function placeRocks(seedText: string, fields: TerrainFields): Float32Array<ArrayBuffer> {
+/**
+ * Decides where boulders lie. The same seed always gives the same boulders.
+ * @param landscape if given, boulders keep off roads and out of buildings
+ */
+export function placeRocks(
+  seedText: string,
+  fields: TerrainFields,
+  landscape?: Pick<Landscape, 'clearance' | 'siteMap'>,
+): Float32Array<ArrayBuffer> {
   const random = new WorldSeed(seedText).stream('rocks');
   const { heights, flow } = fields;
   const placed: number[] = [];
   const reach = REGION_SIZE / 2 - 40;
 
+  const isBlocked = (x: number, z: number, size: number): boolean => {
+    if (!landscape) return false;
+    const column = Math.round((x + REGION_SIZE / 2) / SAMPLE_SPACING);
+    const row = Math.round((z + REGION_SIZE / 2) / SAMPLE_SPACING);
+    const index = row * HEIGHTMAP_SIZE + column;
+    if (landscape.clearance[index] > size + 1) return false;
+    // Boulders may lie in shallow water, but never on a road, paving or a building.
+    const [wet, road, paving] = landscape.siteMap.subarray(index * 4, index * 4 + 3);
+    return !(wet > 80 && wet < 140 && road === 0 && paving === 0);
+  };
+
   const tryPlace = (x: number, z: number, size: number): void => {
+    if (isBlocked(x, z, size)) return;
     if (Math.hypot(x, z) < CLEARING_RADIUS + size) return;
     const ground = sampleHeight(heights, x, z);
     const slope = sampleSlopeDegrees(heights, x, z);

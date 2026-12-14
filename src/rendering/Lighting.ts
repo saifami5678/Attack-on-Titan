@@ -8,7 +8,6 @@ import {
   LinearFilter,
   Matrix4,
   RGBAFormat,
-  RGFormat,
   Vector3,
 } from 'three';
 import type { Direction } from '../simulation/Celestial';
@@ -74,14 +73,13 @@ export class Lighting {
     this.skyTexture.needsUpdate = true;
 
     this.shadowTexture = new DataTexture(
-      new Uint8Array(SHADOW_MAP_SIZE * SHADOW_MAP_SIZE * 2).fill(255),
+      new Uint8Array(SHADOW_MAP_SIZE * SHADOW_MAP_SIZE * 4).fill(255),
       SHADOW_MAP_SIZE,
       SHADOW_MAP_SIZE,
-      RGFormat,
+      RGBAFormat,
     );
     this.shadowTexture.magFilter = LinearFilter;
     this.shadowTexture.minFilter = LinearFilter;
-    this.shadowTexture.unpackAlignment = 1;
     this.shadowTexture.needsUpdate = true;
 
     uniforms.uSkyTable.value = this.skyTexture;
@@ -153,13 +151,18 @@ export class Lighting {
     this.lightTo.setRGB(...data.directLight);
     this.logIlluminanceTo = Math.log(Math.max(1e-4, data.illuminance));
 
-    // Red keeps the previous mountain shadows, green receives the new ones.
-    const pair = this.shadowTexture.image.data as Uint8Array;
-    const next = data.terrainShadow;
+    // Red and green hold the previous and new light at ground level, blue and alpha the
+    // same for rooftops and treetops, which only mountains can shade.
+    const texels = this.shadowTexture.image.data as Uint8Array;
+    const { groundShadow, skylineShadow } = data;
     const lightChanged = data.directIsMoon !== this.lightIsMoon;
-    for (let i = 0; i < next.length; i += 1) {
-      pair[i * 2] = lightChanged || !this.received ? next[i] : pair[i * 2 + 1];
-      pair[i * 2 + 1] = next[i];
+    const restart = lightChanged || !this.received;
+    for (let i = 0; i < groundShadow.length; i += 1) {
+      const o = i * 4;
+      texels[o] = restart ? groundShadow[i] : texels[o + 1];
+      texels[o + 1] = groundShadow[i];
+      texels[o + 2] = restart ? skylineShadow[i] : texels[o + 3];
+      texels[o + 3] = skylineShadow[i];
     }
     this.shadowTexture.needsUpdate = true;
 
@@ -208,8 +211,8 @@ export class Lighting {
     const column = Math.round((x / REGION_SIZE + 0.5) * limit);
     const row = Math.round((z / REGION_SIZE + 0.5) * limit);
     if (column < 0 || row < 0 || column > limit || row > limit) return 0;
-    const pair = this.shadowTexture.image.data as Uint8Array;
-    return 1 - pair[(row * SHADOW_MAP_SIZE + column) * 2 + 1] / 255;
+    const texels = this.shadowTexture.image.data as Uint8Array;
+    return 1 - texels[(row * SHADOW_MAP_SIZE + column) * 4 + 1] / 255;
   }
 
   update(
@@ -219,13 +222,15 @@ export class Lighting {
     moonLit: number,
     viewer: Vector3,
     viewDirection: Vector3,
+    /** How much of the sky trees hide from the viewer, 0 to 1. */
+    canopy: number,
   ): void {
     if (this.received && this.blend < 1) {
       this.blend = Math.min(1, this.blend + frameSeconds / this.blendSeconds);
       this.applyBlend();
     }
 
-    const shade = this.shadeAt(viewer.x, viewer.z);
+    const shade = Math.max(this.shadeAt(viewer.x, viewer.z), canopy * 0.97);
     this.viewerShade += (shade - this.viewerShade) * (1 - Math.exp(-1.6 * frameSeconds));
     const light = this.lightIsMoon ? moon : sun;
     const { r, g, b } = this.lightNow;

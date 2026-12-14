@@ -15,7 +15,7 @@ import {
 import { ROCK_STRIDE, ROCK_VARIANTS } from '../world/RockPlacement';
 import { createRockGeometry } from '../world/RockShapes';
 import type { QualityPreset } from './QualityPresets';
-import { GROUND_TEXTURE_PARS, type GroundTextures } from './TerrainMaterial';
+import { GROUND_TEXTURE_PARS, type MaterialTextures } from './TerrainMaterial';
 import { applyWorldShading, replaceOnce, type WorldUniforms } from './WorldShading';
 
 /** Subdivision levels from near to far, and the size-relative distance where each ends. */
@@ -66,7 +66,7 @@ export class RockField {
 
   constructor(
     uniforms: WorldUniforms,
-    textures: GroundTextures,
+    textures: MaterialTextures,
     private readonly rocks: Float32Array,
     private readonly preset: QualityPreset,
   ) {
@@ -105,7 +105,7 @@ export class RockField {
     return this.visibleCount;
   }
 
-  private createMaterial(uniforms: WorldUniforms, textures: GroundTextures): MeshStandardMaterial {
+  private createMaterial(uniforms: WorldUniforms, textures: MaterialTextures): MeshStandardMaterial {
     const material = new MeshStandardMaterial({ roughness: 0.9, metalness: 0 });
     material.name = 'Rock';
     const own: Record<string, IUniform> = {

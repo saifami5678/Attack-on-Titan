@@ -45,6 +45,39 @@ vec2 cloudMapUv( vec3 direction ) {
 }
 `;
 
+/** Draws the painted clouds over a sky colour. Needs the sky functions and light uniforms first. */
+export const CLOUD_VIEW_FUNCTIONS = /* glsl */ `
+${CLOUD_MAP_FUNCTIONS}
+uniform sampler2D uCloudMapOld;
+uniform sampler2D uCloudMapNew;
+uniform vec3 uCloudShiftOld;
+uniform vec3 uCloudShiftNew;
+uniform float uCloudMapBlend;
+
+// Reads a painted cloud picture, allowing for how far the viewer and the clouds have moved since.
+vec4 readClouds( sampler2D map, vec3 toCloud, vec3 shift ) {
+	return texture2D( map, cloudMapUv( normalize( toCloud + shift ) ) );
+}
+
+// "climb" is the height of the clouds above the point where the line of sight starts.
+vec3 cloudsOver( vec3 sky, vec3 direction, float climb ) {
+	if ( direction.y <= 0.012 ) return sky;
+	float travel = climb / direction.y;
+	vec3 toCloud = direction * travel;
+	vec4 painted = readClouds( uCloudMapNew, toCloud, uCloudShiftNew );
+	if ( uCloudMapBlend < 1.0 ) painted = mix( readClouds( uCloudMapOld, toCloud, uCloudShiftOld ), painted, uCloudMapBlend );
+	if ( painted.a <= 0.003 ) return sky;
+	vec3 light = painted.rgb * painted.rgb;
+	float lightCosine = dot( direction, uLightDirection );
+	float rim = skyGlare( lightCosine, 0.55 ) * 0.5 + skyGlare( lightCosine, 0.86 ) * 0.07;
+	vec3 cloud = uLightColour * ( light.r * 0.25 + light.g * min( rim, 0.9 ) ) + uAmbientColour * light.b * 0.95;
+	vec3 covered = sky * ( 1.0 - painted.a ) + cloud;
+	// Far clouds fade into the haze, just as far mountains do.
+	float clear = exp( -travel / 42000.0 ) * smoothstep( 0.012, 0.06, direction.y );
+	return mix( sky, covered, clear );
+}
+`;
+
 const VERTEX = /* glsl */ `
 void main() {
 	gl_Position = vec4( position.xy, 0.0, 1.0 );

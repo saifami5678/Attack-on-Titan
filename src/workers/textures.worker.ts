@@ -1,8 +1,8 @@
 /// <reference lib="webworker" />
-import type { GroundTextureData, TextureRequest, TextureResponse } from './protocol';
+import type { MaterialTextureData, TextureRequest, TextureResponse } from './protocol';
 
 /**
- * Loads the photographed ground textures and packs them tightly. Each material
+ * Loads photographed materials and packs them tightly. Each material
  * arrives as four images; graphics chips can only use a limited number at once, so
  * the useful channels are combined into two images per material.
  */
@@ -25,7 +25,7 @@ async function loadPixels(url: string, size: number): Promise<Uint8ClampedArray>
   return context.getImageData(0, 0, size, size).data;
 }
 
-async function pack(request: TextureRequest): Promise<GroundTextureData> {
+async function pack(request: TextureRequest): Promise<MaterialTextureData> {
   const { baseUrl, names, size } = request;
   const texels = size * size;
   const colour = new Uint8Array(texels * 4 * names.length);

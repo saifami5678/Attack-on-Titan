@@ -1,43 +1,49 @@
 import {
-  DataTexture,
-  FloatType,
-  HalfFloatType,
-  LinearFilter,
-  LinearMipmapLinearFilter,
-  NearestFilter,
-  RGBAFormat,
-  RedFormat,
-  RepeatWrapping,
   Scene,
   Vector3,
+  type DataArrayTexture,
   type Material,
   type PerspectiveCamera,
   type WebGLRenderer,
 } from 'three';
 import { Clouds } from '../rendering/Clouds';
+import { Forest } from '../rendering/Forest';
 import { GrassField } from '../rendering/GrassField';
 import { Lighting } from '../rendering/Lighting';
 import type { QualityPreset } from '../rendering/QualityPresets';
 import { RockField, rockMatrix } from '../rendering/RockField';
 import { Sky } from '../rendering/Sky';
+import { STRUCTURE_COLOURS } from '../rendering/StructureMaterial';
+import { Structures } from '../rendering/Structures';
 import {
-  createGroundTextures,
+  GROUND_COLOURS,
+  createMaterialTextures,
   createTerrainMaterial,
-  type GroundTextures,
+  type MaterialTextures,
 } from '../rendering/TerrainMaterial';
 import { createWorldUniforms } from '../rendering/WorldShading';
+import { loadTreeTexture } from '../rendering/TreeTextures';
+import { Water } from '../rendering/Water';
 import type { PhysicsManager } from '../physics/PhysicsManager';
 import { moonDirection, moonIllumination, sunDirection } from '../simulation/Celestial';
 import type { SimulationSystem } from '../simulation/SimulationManager';
 import { SECONDS_PER_DAY, type SimulationClock } from '../simulation/SimulationClock';
 import type { WorldData } from '../workers/protocol';
-import { GROUND_LAYERS, classifyGround, type GroundKind } from './GroundRules';
-import { NOISE_TEXTURE_SIZE } from './NoiseTexture';
+import { GROUND_LAYERS, classifyGround, type GroundKind, type SiteDetails } from './GroundRules';
+import { smoothstep } from './Noise';
 import { createRockCollisionPoints } from './RockShapes';
+import { chooseStartingPlace, type StartingPlace } from './StartingPlace';
 import { HEIGHTMAP_SIZE, SAMPLE_SPACING, sampleHeight, sampleSlopeDegrees } from './TerrainGenerator';
 import { TerrainMesh } from './TerrainMesh';
+import { TreeIndex } from './TreeIndex';
+import { sampleWaterLevel } from './WaterGeometry';
 import { REGION_SIZE } from './WorldCoordinates';
-import { WorldWorkerClient, loadGroundTextures } from './WorldWorkerClient';
+import { WorldTextures } from './WorldTextures';
+import { WorldWorkerClient, loadMaterialTextures } from './WorldWorkerClient';
+import type { LandscapePlan } from './landscape/Landscape';
+import { EDGE_RANGE, WET_RANGE } from './landscape/SiteMaps';
+import { STRUCTURE_LAYERS } from './structures/ShapeBuilder';
+import { collectSolids } from './structures/StructureSolids';
 
 /** Recalculate the sky when the sun has moved this far (about 0.4 degrees). */
 const SUN_STEP_RADIANS = 0.007;
@@ -48,11 +54,8 @@ export interface GroundReport {
   height: number;
   slopeDegrees: number;
   kind: GroundKind;
-}
-
-export interface StartingPlace {
-  position: Vector3;
-  yaw: number;
+  /** Metres of water above the ground; zero on dry land. */
+  waterDepth: number;
 }
 
 /**
@@ -63,20 +66,27 @@ export class WorldManager implements SimulationSystem {
   readonly name = 'world';
   readonly scene = new Scene();
   readonly lighting: Lighting;
-  private readonly uniforms = createWorldUniforms();
+  /** Light, weather and land as every material sees them. */
+  readonly uniforms = createWorldUniforms();
   private readonly clouds: Clouds;
   private readonly sky: Sky;
   private readonly worker = new WorldWorkerClient();
 
   private data: WorldData | null = null;
   private preset: QualityPreset | null = null;
-  private textures: GroundTextures | null = null;
+  private textures: MaterialTextures | null = null;
+  private structureTextures: MaterialTextures | null = null;
   private textureSize = 0;
   private terrain: TerrainMesh | null = null;
   private terrainMaterials: Material[] = [];
   private grass: GrassField | null = null;
   private rocks: RockField | null = null;
-  private worldTextures: DataTexture[] = [];
+  private water: Water | null = null;
+  private forest: Forest | null = null;
+  private structures: Structures | null = null;
+  private trees: TreeIndex | null = null;
+  private treeTexture: DataArrayTexture | null = null;
+  private worldTextures: WorldTextures | null = null;
 
   private readonly lastSun = new Vector3(0, 0, 0);
   private lastEnvironmentMilliseconds = 0;
@@ -100,6 +110,11 @@ export class WorldManager implements SimulationSystem {
     return this.data?.seed ?? null;
   }
 
+  /** Where the town, roads and waterways are. */
+  get plan(): LandscapePlan | null {
+    return this.data?.plan ?? null;
+  }
+
   get generationMilliseconds(): number {
     return this.data?.generationMilliseconds ?? 0;
   }
@@ -114,6 +129,10 @@ export class WorldManager implements SimulationSystem {
 
   get rockCounts(): { visible: number; total: number } {
     return { visible: this.rocks?.visible ?? 0, total: this.rocks?.total ?? 0 };
+  }
+
+  get treeCounts(): { solid: number; total: number } {
+    return this.forest?.counts ?? { solid: 0, total: 0 };
   }
 
   /** Simulated motion: wind and clouds only move while the simulation runs. */
@@ -134,7 +153,9 @@ export class WorldManager implements SimulationSystem {
     onProgress(0.96, 'Assembling the landscape');
     this.removeWorld();
     this.data = data;
-    this.createWorldTextures(data);
+    this.trees = new TreeIndex(data.trees);
+    this.worldTextures = new WorldTextures(data, this.uniforms);
+    this.clouds.setVolume(data.cloudVolume);
     this.applyQuality(preset);
     this.lastSun.set(0, 0, 0);
     await this.refreshEnvironment(0.01);
@@ -142,58 +163,23 @@ export class WorldManager implements SimulationSystem {
   }
 
   private async loadTextures(preset: QualityPreset): Promise<void> {
+    this.treeTexture ??= await loadTreeTexture(2);
     if (this.textures && this.textureSize === preset.groundTextureSize) return;
-    const packed = await loadGroundTextures({
-      baseUrl: new URL('assets/textures/ground/', document.baseURI).href,
-      names: [...GROUND_LAYERS],
-      size: preset.groundTextureSize,
-    });
-    this.textures?.colour.dispose();
-    this.textures?.detail.dispose();
-    this.textures = createGroundTextures(packed, preset.anisotropy);
+    const load = (folder: string, names: readonly string[]): ReturnType<typeof loadMaterialTextures> =>
+      loadMaterialTextures({
+        baseUrl: new URL(`assets/textures/${folder}/`, document.baseURI).href,
+        names: [...names],
+        size: preset.groundTextureSize,
+      });
+    const ground = await load('ground', GROUND_LAYERS);
+    const structures = await load('structures', STRUCTURE_LAYERS);
+    for (const old of [this.textures, this.structureTextures]) {
+      old?.colour.dispose();
+      old?.detail.dispose();
+    }
+    this.textures = createMaterialTextures(ground, GROUND_COLOURS, preset.anisotropy);
+    this.structureTextures = createMaterialTextures(structures, STRUCTURE_COLOURS, preset.anisotropy);
     this.textureSize = preset.groundTextureSize;
-  }
-
-  private createWorldTextures(data: WorldData): void {
-    const surface = new DataTexture(
-      data.surfaceMap,
-      HEIGHTMAP_SIZE,
-      HEIGHTMAP_SIZE,
-      RGBAFormat,
-      HalfFloatType,
-    );
-    surface.magFilter = LinearFilter;
-    surface.minFilter = LinearMipmapLinearFilter;
-    surface.generateMipmaps = true;
-
-    const heights = new DataTexture(
-      data.heights,
-      HEIGHTMAP_SIZE,
-      HEIGHTMAP_SIZE,
-      RedFormat,
-      FloatType,
-    );
-    heights.magFilter = NearestFilter;
-    heights.minFilter = NearestFilter;
-
-    const noise = new DataTexture(
-      data.noise,
-      NOISE_TEXTURE_SIZE,
-      NOISE_TEXTURE_SIZE,
-      RGBAFormat,
-    );
-    noise.wrapS = RepeatWrapping;
-    noise.wrapT = RepeatWrapping;
-    noise.magFilter = LinearFilter;
-    noise.minFilter = LinearMipmapLinearFilter;
-    noise.generateMipmaps = true;
-
-    for (const texture of [surface, heights, noise]) texture.needsUpdate = true;
-    this.worldTextures = [surface, heights, noise];
-    this.uniforms.uSurface.value = surface;
-    this.uniforms.uHeights.value = heights;
-    this.uniforms.uNoise.value = noise;
-    this.clouds.setVolume(data.cloudVolume);
   }
 
   /** Switches graphics quality while keeping the same world. */
@@ -203,8 +189,8 @@ export class WorldManager implements SimulationSystem {
   }
 
   private applyQuality(preset: QualityPreset): void {
-    const { data, textures } = this;
-    if (!data || !textures) return;
+    const { data, textures, structureTextures, trees, treeTexture } = this;
+    if (!data || !textures || !structureTextures || !trees || !treeTexture) return;
     this.preset = preset;
     this.lighting.applyQuality(preset);
     this.clouds.setResolution(preset.cloudResolution);
@@ -230,16 +216,29 @@ export class WorldManager implements SimulationSystem {
     this.removeGroundCover();
     this.grass = new GrassField(this.uniforms, data.heights, preset);
     this.rocks = new RockField(this.uniforms, textures, data.rocks, preset);
-    this.scene.add(this.grass.group, this.rocks.group);
+    this.water = new Water(this.uniforms, this.clouds, data.water, data.waves, preset);
+    this.forest = new Forest(this.uniforms, treeTexture, trees, preset);
+    this.structures = new Structures(this.uniforms, structureTextures, data.plan, this.groundAt, preset);
+    this.scene.add(
+      this.grass.group,
+      this.rocks.group,
+      this.water.group,
+      this.forest.group,
+      this.structures.group,
+    );
   }
 
   private removeGroundCover(): void {
-    if (this.grass) this.scene.remove(this.grass.group);
-    if (this.rocks) this.scene.remove(this.rocks.group);
-    this.grass?.dispose();
-    this.rocks?.dispose();
+    for (const part of [this.grass, this.rocks, this.water, this.forest, this.structures]) {
+      if (!part) continue;
+      this.scene.remove(part.group);
+      part.dispose();
+    }
     this.grass = null;
     this.rocks = null;
+    this.water = null;
+    this.forest = null;
+    this.structures = null;
   }
 
   private removeWorld(): void {
@@ -249,12 +248,53 @@ export class WorldManager implements SimulationSystem {
     this.terrain = null;
     for (const material of this.terrainMaterials) material.dispose();
     this.terrainMaterials = [];
-    for (const texture of this.worldTextures) texture.dispose();
-    this.worldTextures = [];
+    this.worldTextures?.dispose();
+    this.worldTextures = null;
+    this.trees = null;
     this.data = null;
   }
 
-  /** Makes the ground and rocks solid. */
+  /** Finds trees near a spot, for anything that has to bump into them. */
+  get treeIndex(): TreeIndex {
+    if (!this.trees) throw new Error('There is no world with trees yet');
+    return this.trees;
+  }
+
+  treeOnRay(
+    origin: Vector3,
+    direction: Vector3,
+    reach: number,
+  ): { name: string; height: number; distance: number } | null {
+    const found = this.trees?.firstOnRay(origin, direction, reach);
+    if (!found || !this.trees) return null;
+    const { tree, distance } = found;
+    return { name: this.trees.nameOf(tree), height: this.trees.heightOf(tree), distance };
+  }
+
+  nameOfWater(x: number, z: number): string {
+    const lake = this.data?.plan.lake;
+    if (!lake) return 'Water';
+    const dx = x - lake.x;
+    const dz = z - lake.z;
+    const long = (dx * Math.cos(lake.turn) + dz * Math.sin(lake.turn)) / lake.longRadius;
+    const wide = (dz * Math.cos(lake.turn) - dx * Math.sin(lake.turn)) / lake.wideRadius;
+    return Math.hypot(long, wide) < 1.25 ? 'Lake' : 'River';
+  }
+
+  nearestGateName(x: number, z: number): string | null {
+    const wall = this.data?.plan.townPlan.wall;
+    if (!wall) return null;
+    let best: { name: string; distance: number } | null = null;
+    for (const gate of wall.gates) {
+      const a = wall.corners[gate.section];
+      const b = wall.corners[(gate.section + 1) % wall.corners.length];
+      const distance = Math.hypot((a.x + b.x) / 2 - x, (a.z + b.z) / 2 - z);
+      if (!best || distance < best.distance) best = { name: gate.name, distance };
+    }
+    return best?.name ?? null;
+  }
+
+  /** Makes the ground, rocks and everything that people built solid. */
   addToPhysics(physics: PhysicsManager): void {
     if (!this.data) throw new Error('There is no world to add to physics yet');
     physics.addTerrain(this.data.heights);
@@ -263,6 +303,7 @@ export class WorldManager implements SimulationSystem {
       matrixOf: rockMatrix,
       pointsOf: createRockCollisionPoints,
     });
+    physics.addStructures(collectSolids(this.data.plan, this.groundAt));
   }
 
   private skyState(): {
@@ -286,8 +327,9 @@ export class WorldManager implements SimulationSystem {
     this.lighting.receive(result, blendSeconds);
   }
 
-  /** Paints a small part of the clouds. Call just before drawing each frame. */
-  paintClouds(renderer: WebGLRenderer, viewer: Vector3, frameSeconds: number): void {
+  /** Drawing that must happen before the picture itself: some clouds, and once the tree pictures. */
+  prepare(renderer: WebGLRenderer, viewer: Vector3, frameSeconds: number): void {
+    this.forest?.prepare(renderer);
     this.clouds.paint(renderer, viewer, frameSeconds);
   }
 
@@ -316,7 +358,10 @@ export class WorldManager implements SimulationSystem {
       );
     }
 
-    this.lighting.update(frameSeconds, sun, moon, moonLit, viewer, viewDirection);
+    const ground = this.heightAt(viewer.x, viewer.z);
+    const beneathTrees = ground !== null && viewer.y - ground < 8;
+    const canopy = beneathTrees ? this.siteAt(viewer.x, viewer.z).canopy : 0;
+    this.lighting.update(frameSeconds, sun, moon, moonLit, viewer, viewDirection, canopy);
     this.sky.update(sun.y, this.lighting.isMoonlit ? { r: 0, g: 0, b: 0 } : this.lighting.mainLight.color);
     this.uniforms.uMotionTime.value = this.motionSeconds;
     this.uniforms.uCloudOffset.value.set(
@@ -328,6 +373,25 @@ export class WorldManager implements SimulationSystem {
     this.terrain?.update(viewer, this.preset.terrainDetail, Math.min(1, zoom));
     this.grass?.update(camera, viewer, pictureHeight);
     this.rocks?.update(camera, viewer, camera.fov);
+    this.water?.update(this.clock.paused ? 0 : frameSeconds);
+    this.forest?.update(camera, viewer, zoom);
+    this.uniforms.uLampPower.value = this.lampPower;
+    this.structures?.update(camera, viewer, zoom, this.litWindows, this.clock.hourOfDay);
+  }
+
+  /** Street lamps are lit at dusk and put out after sunrise: 0 off, 1 fully lit. */
+  private get lampPower(): number {
+    const height = this.uniforms.uSunDirection.value.y;
+    const t = Math.min(1, Math.max(0, (0.05 - height) / 0.12));
+    return t * t * (3 - 2 * t);
+  }
+
+  /** Share of windows with a light behind them. Most people go to bed before midnight. */
+  private get litWindows(): number {
+    const hour = this.clock.hourOfDay;
+    const awake =
+      hour > 12 ? 1 - 0.93 * smoothstep(21.2, 24.6, hour) : hour < 3 ? 0.07 : 0.07 + 0.4 * smoothstep(4.5, 6.5, hour);
+    return 0.68 * awake * this.lampPower;
   }
 
   /** 0 in daylight, 1 in deep night. */
@@ -341,6 +405,9 @@ export class WorldManager implements SimulationSystem {
     return this.data ? sampleHeight(this.data.heights, x, z) : null;
   }
 
+  /** For placing buildings, which always stand inside the region. */
+  private readonly groundAt = (x: number, z: number): number => this.heightAt(x, z) ?? 0;
+
   describeGround(x: number, z: number): GroundReport | null {
     if (!this.data) return null;
     const height = sampleHeight(this.data.heights, x, z);
@@ -348,7 +415,39 @@ export class WorldManager implements SimulationSystem {
     if (height === null || slopeDegrees === null) return null;
     // What covers the ground depends on the whole hillside, as it does in the ground shader.
     const hillside = sampleSlopeDegrees(this.data.heights, x, z, 14) ?? slopeDegrees;
-    return { height, slopeDegrees, kind: classifyGround(height, hillside, this.flowAt(x, z)) };
+    const site = this.siteAt(x, z);
+    const waterDepth = Math.max(0, (this.waterLevelAt(x, z) ?? height) - height);
+    site.dry = waterDepth > 0 ? -waterDepth : Math.max(0, site.dry);
+    return {
+      height,
+      slopeDegrees,
+      kind: classifyGround(height, hillside, this.flowAt(x, z), site),
+      waterDepth,
+    };
+  }
+
+  /** Height of the water surface at a spot, or null where there is no water. */
+  waterLevelAt(x: number, z: number): number | null {
+    return this.data ? sampleWaterLevel(this.data.waterLevels, x, z) : null;
+  }
+
+  /** Starts a ring on the water, as from a step or a swimming stroke. */
+  disturbWater(x: number, z: number, strength: number): void {
+    this.water?.addRipple(x, z, strength);
+  }
+
+  private siteAt(x: number, z: number): SiteDetails {
+    const column = Math.round((x + REGION_SIZE / 2) / SAMPLE_SPACING);
+    const row = Math.round((z + REGION_SIZE / 2) / SAMPLE_SPACING);
+    const map = this.data?.siteMap;
+    const o = (row * HEIGHTMAP_SIZE + column) * 4;
+    if (!map || map[o] === undefined) return { dry: 100, road: -100, paving: -100, canopy: 0 };
+    return {
+      dry: map[o] === 255 ? 100 : (map[o] / 255 - 0.5) * WET_RANGE,
+      road: (map[o + 1] / 255 - 0.5) * EDGE_RANGE,
+      paving: (map[o + 2] / 255 - 0.5) * EDGE_RANGE,
+      canopy: map[o + 3] / 255,
+    };
   }
 
   /** Water flow at a spot, unpacked from the 16-bit surface map. */
@@ -363,61 +462,8 @@ export class WorldManager implements SimulationSystem {
       : Math.pow(2, exponent - 15) * (1 + fraction / 1024);
   }
 
-  /** A fairly level spot near the centre, facing a high mountain that the sun lights from the side. */
   findStartingPlace(): StartingPlace {
     if (!this.data) throw new Error('There is no world to start in yet');
-    const { heights } = this.data;
-    let best = new Vector3(0, sampleHeight(heights, 0, 0) ?? 0, 0);
-    let bestScore = Infinity;
-    for (let ring = 0; ring <= 16; ring += 1) {
-      for (let spoke = 0; spoke < 12; spoke += 1) {
-        const angle = (spoke / 12) * Math.PI * 2;
-        const x = Math.cos(angle) * ring * 16;
-        const z = Math.sin(angle) * ring * 16;
-        const height = sampleHeight(heights, x, z);
-        const slope = sampleSlopeDegrees(heights, x, z);
-        if (height === null || slope === null) continue;
-        // Prefer gentle ground on a small rise, where the view opens up.
-        const around =
-          ((sampleHeight(heights, x + 60, z) ?? height) +
-            (sampleHeight(heights, x - 60, z) ?? height) +
-            (sampleHeight(heights, x, z + 60) ?? height) +
-            (sampleHeight(heights, x, z - 60) ?? height)) /
-          4;
-        const stream = this.flowAt(x, z) > 0.55 ? 25 : 0;
-        const score = slope * 1.4 + ring * 0.5 - Math.min(6, height - around) * 1.5 + stream;
-        if (score < bestScore) {
-          bestScore = score;
-          best = new Vector3(x, height, z);
-        }
-      }
-    }
-
-    const { sun } = this.skyState();
-    const sunAngle = Math.atan2(sun.z, sun.x);
-    let peakAngle = 0;
-    let peakRise = -Infinity;
-    for (let spoke = 0; spoke < 48; spoke += 1) {
-      const angle = (spoke / 48) * Math.PI * 2;
-      for (let distance = 500; distance <= 1900; distance += 100) {
-        const height = sampleHeight(
-          heights,
-          best.x + Math.cos(angle) * distance,
-          best.z + Math.sin(angle) * distance,
-        );
-        if (height === null) continue;
-        // Light from the side brings out ridges and gullies; light from behind the viewer flattens them.
-        const sideLight = 1 - 0.55 * Math.cos(angle - sunAngle) ** 2;
-        const rise = ((height - best.y) / distance) * sideLight;
-        if (rise > peakRise) {
-          peakRise = rise;
-          peakAngle = angle;
-        }
-      }
-    }
-    return {
-      position: best,
-      yaw: Math.atan2(-Math.cos(peakAngle), -Math.sin(peakAngle)),
-    };
+    return chooseStartingPlace(this.data.heights, this.data.plan);
   }
 }

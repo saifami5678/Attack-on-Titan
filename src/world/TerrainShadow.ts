@@ -2,7 +2,8 @@ import type { Direction } from '../simulation/Celestial';
 import { HEIGHTMAP_SIZE, SAMPLE_SPACING } from './TerrainGenerator';
 
 /** Shadow samples per side: every second height sample, i.e. one every 8 metres. */
-const STRIDE = 2;
+export const SHADOW_STRIDE = 2;
+const STRIDE = SHADOW_STRIDE;
 export const SHADOW_MAP_SIZE = (HEIGHTMAP_SIZE - 1) / STRIDE + 1;
 const CELL = SAMPLE_SPACING * STRIDE;
 
@@ -20,11 +21,14 @@ const BIAS = 0.6;
  * only cover a small area sharply.
  *
  * @param direction unit vector pointing towards the light
+ * @param obstacles tops of walls and buildings, one per shadow sample. They throw shadows
+ *   on the ground around them, while the result still describes light at ground level.
  * @returns one byte per sample: 0 = fully shadowed, 255 = fully lit
  */
 export function computeTerrainShadow(
   heights: Float32Array,
   direction: Direction,
+  obstacles?: Float32Array,
 ): Uint8Array<ArrayBuffer> {
   const size = SHADOW_MAP_SIZE;
   const result = new Uint8Array(size * size);
@@ -72,8 +76,10 @@ export function computeTerrainShadow(
       if (raised < shallow) lit = raised <= steep ? 0 : (raised - steep) / (shallow - steep);
       result[line * outMajor + n * outMinor] = Math.round(lit * lit * (3 - 2 * lit) * 255);
 
-      nextSteep[n] = height > steep ? height : steep;
-      nextShallow[n] = height > shallow ? height : shallow;
+      const obstacle = obstacles ? obstacles[line * outMajor + n * outMinor] : height;
+      const top = obstacle > height ? obstacle : height;
+      nextSteep[n] = top > steep ? top : steep;
+      nextShallow[n] = top > shallow ? top : shallow;
     }
     let swap = steepLine;
     steepLine = nextSteep;

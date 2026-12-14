@@ -39,6 +39,45 @@ const elapsed = () => page.evaluate(() => window.titanWorld.engine.clock.elapsed
 const setHour = (hour) =>
   page.evaluate((h) => window.titanWorld.engine.clock.setHourOfDay(h), hour);
 
+/** Puts the observer somewhere and points the view at something, in world metres. */
+const fly = (from, to) =>
+  page.evaluate(
+    ([eye, target]) => {
+      const { engine } = window.titanWorld;
+      if (engine.mode !== 'observe') engine.setMode('observe');
+      const Vector = engine.eye.constructor;
+      engine.observer.teleport(new Vector(eye.x, eye.y, eye.z));
+      const [x, y, z] = [target.x - eye.x, target.y - eye.y, target.z - eye.z];
+      engine.rig.yaw = Math.atan2(-x, -z);
+      engine.rig.pitch = Math.atan2(y, Math.hypot(x, z));
+    },
+    [from, to],
+  );
+
+/** Places in the generated world that the tests visit. */
+const places = () =>
+  page.evaluate(() => {
+    const { world } = window.titanWorld.engine;
+    const { lake, townPlan } = world.plan;
+    const [a, b] = townPlan.wall.corners;
+    const middle = { x: a.x * 0.6 + b.x * 0.4, z: a.z * 0.6 + b.z * 0.4 };
+    const at = ({ x, z }) => ({ x, y: world.heightAt(x, z), z });
+    return {
+      lake: { x: lake.x, y: lake.level, z: lake.z },
+      plaza: at(townPlan.plaza),
+      wall: at(middle),
+    };
+  });
+
+/** How far the player's feet are above the land below them, in metres. */
+const feetAboveLand = () =>
+  page.evaluate(() => {
+    const { status, world } = window.titanWorld.engine;
+    return status.body.y - world.heightAt(status.body.x, status.body.z);
+  });
+
+const angleBetween = (a, b) => Math.abs(((a - b + 540) % 360) - 180);
+
 async function hold(keys, milliseconds) {
   for (const key of keys) await page.keyboard.down(key);
   await wait(milliseconds);
@@ -72,10 +111,26 @@ await check('opens on the main menu with the world behind it', async () => {
   await page.screenshot({ path: join(OUTPUT, 'menu.png') });
 });
 
+await check('the menu lets you choose who you are', async () => {
+  for (const name of ['man', 'woman']) {
+    await page.locator(`[data-character="${name}"]`).click();
+    await page.waitForFunction(
+      (wanted) => {
+        const { engine, configuration } = window.titanWorld;
+        return configuration.settings.character === wanted && engine.body.avatar?.character === wanted;
+      },
+      name,
+      { timeout: 30_000 },
+    );
+    await wait(1200);
+    await page.screenshot({ path: join(OUTPUT, `menu-${name}.png`) });
+  }
+});
+
 console.log('\nPlay mode');
-await check('the Play button starts first-person mode', async () => {
+await check('the Play button puts you in the player\'s body', async () => {
   await page.locator('button[data-mode="play"]').click();
-  await wait(800);
+  await wait(1800);
   const { mode, grounded } = await app.status();
   expect(mode === 'play', `mode is ${mode}`);
   expect(grounded, 'the player is not standing on the ground');
@@ -85,39 +140,43 @@ await check('the Play button starts first-person mode', async () => {
 await check('W walks at a sensible speed', async () => {
   const before = await app.status();
   const during = await hold(['KeyW'], 2000);
-  const moved = flatDistance(before.position, (await app.status()).position);
-  expect(during.speed > 2 && during.speed < 4.5, `speed is ${during.speed.toFixed(2)} m/s`);
-  expect(moved > 3 && moved < 9, `moved ${moved.toFixed(2)} m`);
-  return `${moved.toFixed(1)} m in 2 s`;
+  const moved = flatDistance(before.body, (await app.status()).body);
+  expect(during.speed > 1.2 && during.speed < 1.8, `speed is ${during.speed.toFixed(2)} m/s`);
+  expect(moved > 2 && moved < 4.5, `moved ${moved.toFixed(2)} m`);
+  return `${during.speed.toFixed(2)} m/s, ${moved.toFixed(1)} m in 2 s`;
 });
 
-await check('S, A and D move in their own directions', async () => {
-  for (const key of ['KeyS', 'KeyA', 'KeyD']) {
+await check('S, A and D walk in their own directions, and the body turns that way', async () => {
+  for (const [key, side] of [['KeyS', 180], ['KeyA', -90], ['KeyD', 90]]) {
     const before = await app.status();
-    await hold([key], 700);
-    const moved = flatDistance(before.position, (await app.status()).position);
-    expect(moved > 0.6, `${key} moved only ${moved.toFixed(2)} m`);
+    const during = await hold([key], 1500);
+    const { body } = await app.status();
+    const went = (Math.atan2(body.x - before.body.x, before.body.z - body.z) * 180) / Math.PI;
+    const wanted = before.headingDegrees + side;
+    expect(flatDistance(before.body, body) > 1, `${key} moved only ${flatDistance(before.body, body).toFixed(2)} m`);
+    expect(angleBetween(went, wanted) < 25, `${key} went towards ${went.toFixed(0)} instead of ${wanted.toFixed(0)} degrees`);
+    expect(angleBetween(during.body.facingDegrees, wanted) < 25, `${key}: the body faces ${during.body.facingDegrees.toFixed(0)} instead of ${wanted.toFixed(0)} degrees`);
   }
 });
 
 await check('Shift runs faster', async () => {
-  const during = await hold(['ShiftLeft', 'KeyW'], 1500);
-  expect(during.speed > 5, `speed is ${during.speed.toFixed(2)} m/s`);
+  const during = await hold(['ShiftLeft', 'KeyW'], 1800);
+  expect(during.speed > 4.6 && during.speed < 5.6, `speed is ${during.speed.toFixed(2)} m/s`);
   return `${during.speed.toFixed(1)} m/s`;
 });
 
 await check('Space jumps and the player lands again', async () => {
-  await wait(700);
-  const start = (await app.status()).clearance;
+  await wait(900);
+  const start = (await app.status()).body.y;
   await page.keyboard.press('Space');
   let highest = 0;
-  for (let i = 0; i < 14; i += 1) {
-    await wait(50);
-    highest = Math.max(highest, (await app.status()).clearance - start);
+  for (let i = 0; i < 20; i += 1) {
+    await wait(25);
+    highest = Math.max(highest, (await app.status()).body.y - start);
   }
   await wait(900);
   const after = await app.status();
-  expect(highest > 0.6 && highest < 1.6, `rose ${highest.toFixed(2)} m`);
+  expect(highest > 0.3 && highest < 0.7, `rose ${highest.toFixed(2)} m`);
   expect(after.grounded, 'did not land');
   return `rose ${highest.toFixed(2)} m`;
 });
@@ -129,12 +188,39 @@ await check('running and jumping for 12 seconds never falls through the land', a
   for (let i = 0; i < 24; i += 1) {
     if (i % 4 === 0) await page.keyboard.press('Space');
     await wait(500);
-    lowest = Math.min(lowest, (await app.status()).clearance);
+    lowest = Math.min(lowest, await feetAboveLand());
   }
   await page.keyboard.up('KeyW');
   await page.keyboard.up('ShiftLeft');
-  expect(lowest > 1.2, `eye height dropped to ${lowest.toFixed(2)} m above ground`);
-  return `lowest eye height ${lowest.toFixed(2)} m`;
+  expect(lowest > -0.2, `the feet were ${lowest.toFixed(2)} m above the land`);
+  return `lowest feet ${lowest.toFixed(2)} m above the land`;
+});
+
+await check('C changes between third and first person, and the wheel changes the distance', async () => {
+  const eyeToFeet = async () => {
+    const { position, body } = await app.status();
+    return { aside: flatDistance(position, body), up: position.y - body.y };
+  };
+  await wait(800);
+  const behind = await eyeToFeet();
+  await page.mouse.move(640, 400);
+  await page.mouse.wheel(0, 500);
+  await wait(1200);
+  const further = await eyeToFeet();
+  await page.mouse.wheel(0, -500);
+  await page.keyboard.press('KeyC');
+  await wait(1200);
+  const inside = await eyeToFeet();
+  await page.screenshot({ path: join(OUTPUT, 'first-person.png') });
+  await page.keyboard.press('KeyC');
+  await wait(1200);
+  const back = await eyeToFeet();
+  await page.screenshot({ path: join(OUTPUT, 'third-person.png') });
+  expect(behind.aside > 1.5, `the third-person view is only ${behind.aside.toFixed(2)} m away`);
+  expect(further.aside > behind.aside * 1.15, `the wheel changed the distance from ${behind.aside.toFixed(2)} to ${further.aside.toFixed(2)} m`);
+  expect(inside.aside < 0.5 && inside.up > 1.4 && inside.up < 1.85, `the eyes are ${inside.up.toFixed(2)} m up and ${inside.aside.toFixed(2)} m aside`);
+  expect(back.aside > 1.5, 'the view did not go back behind the player');
+  return `eyes ${inside.up.toFixed(2)} m above the ground`;
 });
 
 await check('moving the mouse turns the view', async () => {
@@ -144,8 +230,7 @@ await check('moving the mouse turns the view', async () => {
   await page.mouse.move(840, 400, { steps: 8 });
   await wait(200);
   await page.mouse.up();
-  const after = (await app.status()).headingDegrees;
-  const turned = Math.abs(((after - before + 540) % 360) - 180);
+  const turned = angleBetween((await app.status()).headingDegrees, before);
   expect(turned > 5, `turned only ${turned.toFixed(1)} degrees`);
   return `${turned.toFixed(0)} degrees`;
 });
@@ -168,7 +253,7 @@ await check('P pauses everything, and P resumes it', async () => {
   const after = await app.status();
   expect((await elapsed()) === time, 'the clock moved while paused');
   expect(after.simulationSteps === before.simulationSteps, 'simulation steps ran while paused');
-  expect(flatDistance(before.position, after.position) < 0.01, 'the player moved while paused');
+  expect(flatDistance(before.body, after.body) < 0.01, 'the player moved while paused');
   expect((await page.locator('.sim-pause').textContent()) === 'Resume', 'the button does not say Resume');
   await page.keyboard.press('KeyP');
   await wait(500);
@@ -275,6 +360,72 @@ await check('clicking the land inspects it', async () => {
   return text.slice(0, 60);
 });
 
+console.log('\nBecoming the player');
+const { lake, plaza, wall } = await places();
+
+await check('B puts you into the body at the place you point at', async () => {
+  await fly({ x: plaza.x + 45, y: plaza.y + 60, z: plaza.z + 30 }, { x: plaza.x + 8, y: plaza.y, z: plaza.z + 5 });
+  await wait(1500);
+  await page.keyboard.press('KeyB');
+  await wait(3500);
+  const { mode, body, grounded, position } = await app.status();
+  await page.screenshot({ path: join(OUTPUT, 'plaza.png') });
+  expect(mode === 'play', `mode is ${mode}`);
+  expect(grounded, 'the player is not standing');
+  const off = flatDistance(body, { x: plaza.x + 8, z: plaza.z + 5 });
+  expect(off < 6, `landed ${off.toFixed(1)} m away from the place`);
+  expect(flatDistance(position, body) < 9, 'the view is not with the player');
+  return `${off.toFixed(1)} m from the aim, after flying 80 m`;
+});
+
+await check('V leaves the body standing there, and V returns to it', async () => {
+  const before = (await app.status()).body;
+  await page.keyboard.press('KeyV');
+  await wait(900);
+  await hold(['KeyW', 'KeyE'], 1500);
+  const away = await app.status();
+  expect(away.mode === 'observe', `mode is ${away.mode}`);
+  expect(flatDistance(away.body, before) < 0.1, 'the body walked away');
+  expect(flatDistance(away.position, before) > 10, 'the observer did not fly away');
+  await page.keyboard.press('KeyV');
+  await wait(2800);
+  const back = await app.status();
+  expect(back.mode === 'play', `mode is ${back.mode}`);
+  expect(flatDistance(back.position, back.body) < 9, 'the view did not return to the body');
+});
+
+await check('the top of the great wall carries the player', async () => {
+  await fly({ x: wall.x + 6, y: wall.y + 70, z: wall.z + 4 }, wall);
+  await wait(1200);
+  await page.keyboard.press('KeyB');
+  await wait(3000);
+  const height = await feetAboveLand();
+  const { grounded } = await app.status();
+  await page.screenshot({ path: join(OUTPUT, 'wall-top.png') });
+  expect(grounded, 'the player is not standing');
+  expect(height > 6, `stands only ${height.toFixed(1)} m above the land`);
+  return `${height.toFixed(1)} m above the land`;
+});
+
+await check('the player swims in the lake and keeps the head above water', async () => {
+  await fly({ x: lake.x, y: lake.y + 40, z: lake.z + 12 }, lake);
+  await wait(1200);
+  await page.keyboard.press('KeyB');
+  await wait(3500);
+  const before = (await app.status()).body;
+  expect(before.medium === 'water', `the body is on ${before.medium}`);
+  const during = await hold(['KeyW'], 3000);
+  const { body } = await app.status();
+  await page.screenshot({ path: join(OUTPUT, 'swimming.png') });
+  const moved = flatDistance(before, body);
+  expect(moved > 1.5 && moved < 4, `swam ${moved.toFixed(1)} m in 3 s`);
+  expect(body.waterDepth > 1.2 && body.waterDepth < 1.65, `the water reaches ${body.waterDepth.toFixed(2)} m up`);
+  return `${during.speed.toFixed(2)} m/s`;
+});
+
+await page.keyboard.press('KeyV');
+await wait(900);
+
 console.log('\nInterface');
 await check('F3 shows the debug panel and H hides the interface', async () => {
   await page.keyboard.press('F3');
@@ -350,7 +501,9 @@ console.log('\nRestarting the browser');
 const problems = [...app.problems];
 await check('settings are kept after closing and reopening', async () => {
   await page.evaluate(() =>
-    window.titanWorld.configuration.update({ mouseSensitivity: 1.35, dayLengthMinutes: 30 }),
+    window.titanWorld.configuration.update({
+      mouseSensitivity: 1.35, dayLengthMinutes: 30, character: 'man', view: 'first',
+    }),
   );
   await wait(1500);
   const before = await page.evaluate(() => ({ ...window.titanWorld.configuration.settings }));

@@ -35,6 +35,9 @@ export const MOON_ILLUMINANCE = 0.032;
 const MOON_TINT = [0.78, 0.89, 1.12];
 /** Faint glow of the moonless night sky. */
 const AIRGLOW = [0.00016, 0.00021, 0.00034];
+/** Part of the sunlight that clouds send back, and part of the sky they fill as seen from below. */
+const CLOUD_WHITENESS = 0.55;
+const CLOUD_SHARE = 0.26;
 
 export const SKY_TABLE_WIDTH = 48;
 export const SKY_TABLE_HEIGHT = 64;
@@ -383,6 +386,9 @@ export function skyToAmbient(table: SkyTable, sun: Direction, directLight: Rgb):
   const spokes = 32;
   const colour: Rgb = [0, 0, 0];
   const skyOnGround: Rgb = [0, 0, 0];
+  // Sunlit clouds are several times brighter than the blue between them. Without their
+  // white light, every shadow would be far too dark and too blue.
+  const clouds = directLight.map((light) => (light * CLOUD_WHITENESS * CLOUD_SHARE) / Math.PI);
   const horizontal = Math.hypot(sun.x, sun.z) || 1;
   const sunX = sun.x / horizontal;
   const sunZ = sun.z / horizontal;
@@ -417,6 +423,7 @@ export function skyToAmbient(table: SkyTable, sun: Direction, directLight: Rgb):
       const z = along * sunZ + across * sunX;
       const viewSun = x * sun.x + y * sun.y + z * sun.z;
       readSkyTable(table, y, azimuth > Math.PI ? 2 * Math.PI - azimuth : azimuth, viewSun, colour);
+      for (let c = 0; c < 3; c += 1) colour[c] += clouds[c];
       accumulate(x, y, z, colour, solidAngle);
       for (let c = 0; c < 3; c += 1) skyOnGround[c] += colour[c] * y * solidAngle;
     }

@@ -8,7 +8,7 @@ import {
   type IUniform,
 } from 'three';
 import { MIE_ANISOTROPY } from './Atmosphere';
-import { CLOUD_MAP_FUNCTIONS, type Clouds } from './Clouds';
+import { CLOUD_VIEW_FUNCTIONS, type Clouds } from './Clouds';
 import { SKY_FUNCTIONS, type WorldUniforms } from './WorldShading';
 
 const VERTEX = /* glsl */ `
@@ -32,17 +32,7 @@ uniform float uStarVisibility;
 uniform float uMoonBrightness;
 uniform vec3 uSunDiscColour;
 ${SKY_FUNCTIONS}
-${CLOUD_MAP_FUNCTIONS}
-uniform sampler2D uCloudMapOld;
-uniform sampler2D uCloudMapNew;
-uniform vec3 uCloudShiftOld;
-uniform vec3 uCloudShiftNew;
-uniform float uCloudMapBlend;
-
-// Reads a painted cloud picture, allowing for how far the viewer and the clouds have moved since.
-vec4 readClouds( sampler2D map, vec3 toCloud, vec3 shift ) {
-	return texture2D( map, cloudMapUv( normalize( toCloud + shift ) ) );
-}
+${CLOUD_VIEW_FUNCTIONS}
 
 float hash( vec3 p ) {
 	p = fract( p * vec3( 0.1031, 0.1030, 0.0973 ) );
@@ -90,22 +80,7 @@ void main() {
 	float sunCosine = dot( direction, uSunDirection );
 	colour += uSunDiscColour * smoothstep( 0.999975, 0.999989, sunCosine );
 
-	if ( direction.y > 0.012 ) {
-		float travel = ( CLOUD_MIDDLE - cameraPosition.y ) / direction.y;
-		vec3 toCloud = direction * travel;
-		vec4 painted = readClouds( uCloudMapNew, toCloud, uCloudShiftNew );
-		if ( uCloudMapBlend < 1.0 ) painted = mix( readClouds( uCloudMapOld, toCloud, uCloudShiftOld ), painted, uCloudMapBlend );
-		if ( painted.a > 0.003 ) {
-			vec3 light = painted.rgb * painted.rgb;
-			float lightCosine = dot( direction, uLightDirection );
-			float rim = skyGlare( lightCosine, 0.55 ) * 0.5 + skyGlare( lightCosine, 0.86 ) * 0.07;
-			vec3 cloud = uLightColour * ( light.r * 0.25 + light.g * min( rim, 0.9 ) ) + uAmbientColour * light.b * 0.95;
-			vec3 covered = colour * ( 1.0 - painted.a ) + cloud;
-			// Far clouds fade into the haze, just as far mountains do.
-			float clear = exp( -travel / 42000.0 ) * smoothstep( 0.012, 0.06, direction.y );
-			colour = mix( colour, covered, clear );
-		}
-	}
+	colour = cloudsOver( colour, direction, CLOUD_MIDDLE - cameraPosition.y );
 
 	gl_FragColor = vec4( colour, 1.0 );
 }

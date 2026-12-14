@@ -21,7 +21,9 @@ export type TapAction =
   | 'hideInterface'
   | 'menu'
   | 'inspect'
-  | 'switchMode';
+  | 'switchMode'
+  | 'becomePlayer'
+  | 'changeView';
 
 // Codes describe positions on the keyboard, so WASD works on any keyboard layout.
 const HELD_KEYS: Readonly<Record<string, HeldAction>> = {
@@ -49,6 +51,8 @@ const TAP_KEYS: Readonly<Record<string, TapAction>> = {
   KeyH: 'hideInterface',
   KeyM: 'menu',
   KeyV: 'switchMode',
+  KeyB: 'becomePlayer',
+  KeyC: 'changeView',
 };
 
 /** Radians the view turns per pixel of mouse movement at sensitivity 1. */

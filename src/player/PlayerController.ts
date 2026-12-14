@@ -1,15 +1,18 @@
 import RAPIER from '@dimforge/rapier3d-compat';
 import { Vector3 } from 'three';
+import type { Medium } from '../people/HumanMotion';
+import { SWIMMING_DEPTH } from '../people/Swimming';
 import { GRAVITY, type PhysicsManager } from '../physics/PhysicsManager';
 import { REGION_SIZE } from '../world/WorldCoordinates';
 
 const RADIUS = 0.34;
 const HEIGHT = 1.8;
 const HALF_CYLINDER = HEIGHT / 2 - RADIUS;
-/** Height of the eyes above the feet. */
-export const EYE_HEIGHT = 1.66;
 /** Distance from the feet to the middle of the body. */
 const CENTRE = HEIGHT / 2;
+
+/** Gap that the body always keeps from solid things. */
+const SKIN = 0.02;
 
 const MAX_FALL_SPEED = 55;
 /** You may still jump this long after stepping off an edge... */
@@ -19,7 +22,17 @@ const JUMP_MEMORY = 0.13;
 /** The player is kept this far inside the generated region. */
 const BORDER = REGION_SIZE / 2 - 12;
 
+/** In water deeper than this, people swim... */
+const SWIM_FROM = 1.38;
+/** ...and they stand up again once it is a little shallower. */
+const STAND_FROM = 1.22;
+const SWIM_SPEED = 0.95;
+const FAST_SWIM_SPEED = 1.5;
+
 const DEGREES = Math.PI / 180;
+
+/** The steepest ground that a person can walk up. */
+const STEEPEST_CLIMB = 48 * DEGREES;
 
 export interface MoveIntent {
   /** -1 left to 1 right */
@@ -27,17 +40,21 @@ export interface MoveIntent {
   /** -1 back to 1 forward */
   advance: number;
   sprint: boolean;
+  /** True when the body turns to face where it goes, so that it never walks backwards. */
+  facesTravel?: boolean;
 }
 
 export interface MovementSettings {
+  /** Metres per second. */
   walkSpeed: number;
   sprintMultiplier: number;
+  /** How high the feet rise, in metres. */
   jumpHeight: number;
 }
 
 /**
- * A person walking through the world: a solid capsule that slides along obstacles,
- * climbs small steps, cannot walk up cliffs and falls under gravity.
+ * A person walking through the world: a solid capsule that slides along obstacles, climbs
+ * small steps, cannot walk up cliffs, falls under gravity, wades and swims.
  */
 export class PlayerController {
   private readonly body: RAPIER.RigidBody;
@@ -47,13 +64,12 @@ export class PlayerController {
   private readonly feet = new Vector3();
   private readonly previousFeet = new Vector3();
   private readonly velocity = new Vector3();
-  private readonly drawn = new Vector3();
+  private readonly downwards = new RAPIER.Ray({ x: 0, y: 0, z: 0 }, { x: 0, y: -1, z: 0 });
   private onGround = false;
+  private isSwimming = false;
+  private depth = 0;
   private sinceGround = Infinity;
   private sinceJumpPressed = Infinity;
-  private strideDistance = 0;
-  private bobStrength = 0;
-  private landingDip = 0;
 
   constructor(
     private readonly physics: PhysicsManager,
@@ -67,9 +83,9 @@ export class PlayerController {
       RAPIER.ColliderDesc.capsule(HALF_CYLINDER, RADIUS),
       this.body,
     );
-    this.controller = world.createCharacterController(0.02);
+    this.controller = world.createCharacterController(SKIN);
     this.controller.setUp({ x: 0, y: 1, z: 0 });
-    this.controller.setMaxSlopeClimbAngle(48 * DEGREES);
+    this.controller.setMaxSlopeClimbAngle(STEEPEST_CLIMB);
     this.controller.setMinSlopeSlideAngle(52 * DEGREES);
     this.controller.enableAutostep(0.42, 0.18, false);
     this.controller.enableSnapToGround(0.35);
@@ -81,8 +97,24 @@ export class PlayerController {
     return this.feet;
   }
 
+  /** Current velocity in metres per second. */
+  get motion(): Readonly<Vector3> {
+    return this.velocity;
+  }
+
   get grounded(): boolean {
     return this.onGround;
+  }
+
+  /** What carries the body. Tiny hops over bumps still count as standing on the ground. */
+  get medium(): Medium {
+    if (this.isSwimming) return 'water';
+    return this.onGround || this.sinceGround < EDGE_GRACE ? 'ground' : 'air';
+  }
+
+  /** How far the water reaches above the feet, 0 on dry land. */
+  get waterDepth(): number {
+    return this.depth;
   }
 
   /** Horizontal speed in metres per second. */
@@ -94,33 +126,75 @@ export class PlayerController {
     return this.velocity.y;
   }
 
+  get bodyCollider(): RAPIER.Collider {
+    return this.collider;
+  }
+
   pressJump(): void {
     this.sinceJumpPressed = 0;
   }
 
-  /** Moves the player instantly, e.g. when switching from observer mode. */
+  /** Moves the player instantly, e.g. when becoming the player somewhere else. */
   teleport(position: Vector3): void {
     this.feet.copy(position);
     this.previousFeet.copy(position);
     this.velocity.set(0, 0, 0);
     this.onGround = false;
+    this.isSwimming = false;
+    this.depth = 0;
     this.sinceGround = Infinity;
     this.sinceJumpPressed = Infinity;
-    const centre = { x: position.x, y: position.y + CENTRE, z: position.z };
-    this.body.setTranslation(centre, true);
-    this.body.setNextKinematicTranslation(centre);
+    this.placeBody();
+  }
+
+  /** Puts the solid body where the feet are, without waiting for the physics engine's next step. */
+  private placeBody(): void {
+    const { x, y, z } = this.feet;
+    this.body.setTranslation({ x, y: y + CENTRE, z }, false);
     this.physics.world.propagateModifiedBodyPositionsToColliders();
   }
 
-  /** One fixed step of walking, jumping and falling. Run before the physics world steps. */
-  step(seconds: number, intent: MoveIntent, yaw: number, settings: MovementSettings): void {
+  /**
+   * One fixed step of walking, jumping, falling or swimming. Run before the physics world steps.
+   * @param waterLevel height of the water surface here, or null where there is none
+   */
+  step(
+    seconds: number,
+    intent: MoveIntent,
+    yaw: number,
+    settings: MovementSettings,
+    waterLevel: number | null = null,
+  ): void {
     this.previousFeet.copy(this.feet);
     this.sinceGround = this.onGround ? 0 : this.sinceGround + seconds;
     this.sinceJumpPressed += seconds;
+    this.depth = waterLevel === null ? 0 : Math.max(0, waterLevel - this.feet.y);
+    if (this.depth > SWIM_FROM) this.isSwimming = true;
+    else if (this.depth < STAND_FROM) this.isSwimming = false;
 
+    this.steer(seconds, intent, yaw, settings);
+    if (this.isSwimming && waterLevel !== null) this.float(seconds, waterLevel);
+    else this.jumpOrFall(seconds, settings);
+    this.move(seconds);
+  }
+
+  private topSpeed(intent: MoveIntent, settings: MovementSettings): number {
+    if (this.isSwimming) return intent.sprint ? FAST_SWIM_SPEED : SWIM_SPEED;
+    const speed = settings.walkSpeed * (intent.sprint ? settings.sprintMultiplier : 1);
+    // Water up to the knees slows a walk a little, up to the hips a lot, and stops any run.
+    const drag = 1 / (1 + 1.1 * this.depth + 2.2 * this.depth * this.depth);
+    return Math.max(Math.min(speed, 0.7), speed * drag);
+  }
+
+  /** Speeds up, slows down and turns towards where the player wants to go. */
+  private steer(
+    seconds: number,
+    intent: MoveIntent,
+    yaw: number,
+    settings: MovementSettings,
+  ): void {
     // Convert "forward" and "right" into world directions using where the player looks.
     const length = Math.hypot(intent.strafe, intent.advance);
-    const speed = settings.walkSpeed * (intent.sprint ? settings.sprintMultiplier : 1);
     let targetX = 0;
     let targetZ = 0;
     if (length > 0) {
@@ -128,32 +202,51 @@ export class PlayerController {
       const advance = intent.advance / length;
       const sin = Math.sin(yaw);
       const cos = Math.cos(yaw);
-      // Walking backwards is slower, as it is for people.
-      const pace = advance < 0 ? speed * 0.7 : speed;
+      const speed = this.topSpeed(intent, settings);
+      // Nobody runs backwards.
+      const pace = advance < 0 && !intent.facesTravel ? Math.min(speed * 0.7, 2.4) : speed;
       targetX = (strafe * cos - advance * sin) * pace;
       targetZ = (-strafe * sin - advance * cos) * pace;
     }
 
-    // Feet grip firmly on the ground and barely at all in the air.
-    const grip = this.onGround ? (length > 0 ? 11 : 14) : 1.8;
+    // Feet grip firmly on the ground, weakly in water and barely at all in the air.
+    const onFoot = length > 0 ? 8 : 10;
+    const grip = this.isSwimming ? 1.7 : this.onGround ? onFoot : 1.2;
     const ease = 1 - Math.exp(-grip * seconds);
     this.velocity.x += (targetX - this.velocity.x) * ease;
     this.velocity.z += (targetZ - this.velocity.z) * ease;
+  }
 
+  private jumpOrFall(seconds: number, settings: MovementSettings): void {
     if (this.sinceJumpPressed < JUMP_MEMORY && this.sinceGround < EDGE_GRACE) {
-      this.velocity.y = Math.sqrt(2 * GRAVITY * settings.jumpHeight);
+      const height = settings.jumpHeight / (1 + 2 * this.depth);
+      this.velocity.y = Math.sqrt(2 * GRAVITY * height);
       this.sinceJumpPressed = Infinity;
       this.sinceGround = Infinity;
       this.onGround = false;
     } else if (this.onGround) {
-      // A gentle constant push keeps contact while walking downhill.
-      this.velocity.y = -1.5;
+      // A light constant push keeps contact while walking downhill. A stronger one would
+      // hold people back on steep stairs.
+      this.velocity.y = -0.35;
     } else {
       this.velocity.y = Math.max(-MAX_FALL_SPEED, this.velocity.y - GRAVITY * seconds);
+      // Water breaks a fall.
+      if (this.depth > 0.2) this.velocity.y *= Math.exp(-3.5 * Math.min(1, this.depth) * seconds);
     }
+  }
 
+  /** Buoyancy lifts the body until only the head is above the surface, then holds it there. */
+  private float(seconds: number, waterLevel: number): void {
+    const offset = waterLevel - SWIMMING_DEPTH - this.feet.y;
+    const lift = Math.max(-6, Math.min(6, offset * 9)) - this.velocity.y * 3.6;
+    this.velocity.y += lift * seconds;
+    this.onGround = false;
+  }
+
+  /** Moves the body as far as solid things allow. */
+  private move(seconds: number): void {
     const rising = this.velocity.y > 0;
-    if (rising) this.controller.disableSnapToGround();
+    if (rising || this.isSwimming) this.controller.disableSnapToGround();
     else this.controller.enableSnapToGround(0.35);
 
     const desired = {
@@ -162,31 +255,70 @@ export class PlayerController {
       z: this.velocity.z * seconds,
     };
     this.controller.computeColliderMovement(this.collider, desired);
-    const moved = this.controller.computedMovement();
-    const landed = this.controller.computedGrounded() && !rising;
-
-    if (landed && !this.onGround) {
-      this.landingDip = Math.min(0.16, Math.max(0, -this.velocity.y - 2) * 0.022);
+    let moved = this.controller.computedMovement();
+    let landed = this.controller.computedGrounded() && !rising;
+    // On large flat surfaces the physics engine sometimes mistakes the floor for a wall and
+    // stops the walk dead. Trying again a hair's breadth higher tells the two apart.
+    const wanted = Math.hypot(desired.x, desired.z);
+    const progress = Math.hypot(moved.x, moved.z, Math.max(0, moved.y));
+    if (landed && wanted > 0.001 && progress < wanted * 0.5 && this.standsOnWalkableGround()) {
+      const { x, y, z } = moved;
+      this.controller.computeColliderMovement(this.collider, { x: desired.x, y: 0.003, z: desired.z });
+      const again = this.controller.computedMovement();
+      const helps = Math.hypot(again.x, again.z) > Math.hypot(x, z) + wanted * 0.2;
+      // It must not become a way to creep up walls and cliffs.
+      const climbs = again.y > 0.004 + wanted * Math.tan(STEEPEST_CLIMB);
+      moved = helps && !climbs ? again : { x, y, z };
+      landed = true;
     }
+
     // Bumping your head stops the climb; being blocked by a wall stops the push.
     if (rising && moved.y < desired.y * 0.5) this.velocity.y = 0;
     this.onGround = landed;
+    if (landed) this.sinceGround = 0;
     this.feet.x = Math.min(BORDER, Math.max(-BORDER, this.feet.x + moved.x));
     this.feet.y += moved.y;
     this.feet.z = Math.min(BORDER, Math.max(-BORDER, this.feet.z + moved.z));
 
-    const travelled = Math.hypot(moved.x, moved.z);
-    if (travelled < Math.hypot(desired.x, desired.z) * 0.5) {
+    // Climbing counts as progress too, or steep stairs would feel like walls.
+    const travelled = Math.hypot(moved.x, moved.z, Math.max(0, moved.y));
+    if (travelled < wanted * 0.5) {
       this.velocity.x = moved.x / seconds;
       this.velocity.z = moved.z / seconds;
     }
-    if (this.onGround) this.strideDistance += travelled;
+    this.riseOutOfGround();
+    this.placeBody();
+  }
 
-    this.body.setNextKinematicTranslation({
-      x: this.feet.x,
-      y: this.feet.y + CENTRE,
-      z: this.feet.z,
-    });
+  /** True when the surface straight below the feet is near and not too steep to walk on. */
+  private standsOnWalkableGround(): boolean {
+    const { x, y, z } = this.feet;
+    this.downwards.origin = { x, y: y + CENTRE, z };
+    const hit = this.physics.world.castRayAndGetNormal(
+      this.downwards, CENTRE + 0.25, true, undefined, undefined, this.collider,
+    );
+    return hit !== null && hit.normal.y > Math.cos(STEEPEST_CLIMB);
+  }
+
+  /**
+   * The physics engine now and then lets a body sink into a large flat surface while landing
+   * on it, and whoever is stuck in the ground cannot walk. A ray from the middle of the body
+   * finds the true surface, and the feet return to it.
+   */
+  private riseOutOfGround(): void {
+    const { x, y, z } = this.feet;
+    this.downwards.origin = { x, y: y + CENTRE, z };
+    const hit = this.physics.world.castRay(
+      this.downwards, CENTRE, true, undefined, undefined, this.collider,
+    );
+    // Distance 0 means that the middle itself is inside something; a ray cannot help then.
+    if (!hit || hit.timeOfImpact <= 0) return;
+    const sunk = CENTRE - hit.timeOfImpact;
+    if (sunk < 0.004) return;
+    this.feet.y += sunk + SKIN;
+    this.velocity.y = Math.max(0, this.velocity.y);
+    this.onGround = true;
+    this.sinceGround = 0;
   }
 
   /** Rescues the player if they somehow end up beneath the land. */
@@ -197,21 +329,11 @@ export class PlayerController {
   }
 
   /**
-   * Where the eyes are right now.
+   * Where the feet are right now.
    * @param blend 0..1 between the previous and current physics steps
    */
-  eyePosition(blend: number, frameSeconds: number, headBob: boolean, out: Vector3): Vector3 {
-    this.drawn.lerpVectors(this.previousFeet, this.feet, blend);
-    const moving = this.onGround && headBob ? Math.min(1, this.speed / 4) : 0;
-    this.bobStrength += (moving - this.bobStrength) * (1 - Math.exp(-8 * frameSeconds));
-    this.landingDip *= Math.exp(-9 * frameSeconds);
-    const stride = this.strideDistance * 2.1;
-    const bob = Math.sin(stride * 2) * 0.026 * this.bobStrength;
-    return out.set(this.drawn.x, this.drawn.y + EYE_HEIGHT + bob - this.landingDip, this.drawn.z);
-  }
-
-  get bodyCollider(): RAPIER.Collider {
-    return this.collider;
+  drawnPosition(blend: number, out: Vector3): Vector3 {
+    return out.lerpVectors(this.previousFeet, this.feet, blend);
   }
 
   dispose(): void {

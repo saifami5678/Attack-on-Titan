@@ -1,7 +1,7 @@
 import type {
   EnvironmentData,
   EnvironmentRequest,
-  GroundTextureData,
+  MaterialTextureData,
   TextureRequest,
   TextureResponse,
   WorldData,
@@ -83,8 +83,8 @@ export class WorldWorkerClient {
   }
 }
 
-/** Loads and packs the ground photos in a temporary worker, which closes afterwards to free memory. */
-export function loadGroundTextures(request: TextureRequest): Promise<GroundTextureData> {
+/** Loads and packs material photos in a temporary worker, which closes afterwards to free memory. */
+export function loadMaterialTextures(request: TextureRequest): Promise<MaterialTextureData> {
   return new Promise((resolve, reject) => {
     const worker = new Worker(new URL('../workers/textures.worker.ts', import.meta.url), {
       type: 'module',
@@ -96,7 +96,7 @@ export function loadGroundTextures(request: TextureRequest): Promise<GroundTextu
     };
     worker.onerror = (event) => {
       worker.terminate();
-      reject(new Error(`Loading the ground textures failed: ${event.message || 'unknown reason'}`));
+      reject(new Error(`Loading the material textures failed: ${event.message || 'unknown reason'}`));
     };
     worker.postMessage(request);
   });

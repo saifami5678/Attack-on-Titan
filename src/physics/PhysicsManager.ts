@@ -3,8 +3,16 @@ import { Matrix4, Quaternion, Vector3 } from 'three';
 import { ROCK_STRIDE, ROCK_VARIANTS } from '../world/RockPlacement';
 import { HEIGHTMAP_SIZE } from '../world/TerrainGenerator';
 import { REGION_SIZE } from '../world/WorldCoordinates';
+import type { BuiltThing, Solid } from '../world/structures/Solids';
 
 export const GRAVITY = 9.81;
+
+const UPRIGHT = { x: 0, y: 0, z: 0, w: 1 };
+/** How far above and below a given height the ground under a foot is searched for. */
+const FOOT_ABOVE = 0.7;
+const FOOT_BELOW = 0.9;
+/** Surfaces steeper than this are the edge of something, not ground that a foot rests flat on. */
+const FLAT_ENOUGH = 0.72;
 
 let initialised: Promise<void> | null = null;
 
@@ -20,18 +28,30 @@ export interface RockColliderSource {
   pointsOf: (variant: number) => Float32Array;
 }
 
+/** What a solid object is, for anything that asks what it has touched. */
+export type SolidThing = 'ground' | 'rock' | 'tree' | BuiltThing;
+
 export interface RayHit {
   point: Vector3;
+  /** Direction that the surface faces. */
+  normal: Vector3;
   distance: number;
-  /** True if the ray met the ground, false if it met a rock. */
-  isGround: boolean;
+  thing: SolidThing;
 }
 
-/** The invisible solid world: ground and rocks that things can stand on and bump into. */
+/** The invisible solid world: everything that can be stood on and bumped into. */
 export class PhysicsManager {
   readonly world: RAPIER.World;
   private ground: RAPIER.Collider | null = null;
+  /** What each collider stands for, by its handle. */
+  private readonly things = new Map<number, SolidThing>();
   private rockCount = 0;
+  private builtCount = 0;
+  /** Solid objects were added or removed since the physics engine last sorted them. */
+  private changed = true;
+  /** Slightly slimmer than a person, for testing whether one fits somewhere. */
+  private readonly personShape = new RAPIER.Capsule(0.5, 0.32);
+  private readonly balls = new Map<number, RAPIER.Ball>();
 
   /** Call `initialisePhysics` first. */
   constructor() {
@@ -40,6 +60,35 @@ export class PhysicsManager {
 
   get solidRocks(): number {
     return this.rockCount;
+  }
+
+  /** Number of solid pieces that walls, houses and other structures consist of. */
+  get solidBuildingParts(): number {
+    return this.builtCount;
+  }
+
+  /** Adds one solid object that never moves. */
+  addStatic(description: RAPIER.ColliderDesc, thing: SolidThing): RAPIER.Collider {
+    const collider = this.world.createCollider(description);
+    this.things.set(collider.handle, thing);
+    this.changed = true;
+    return collider;
+  }
+
+  remove(collider: RAPIER.Collider): void {
+    this.things.delete(collider.handle);
+    this.world.removeCollider(collider, false);
+    this.changed = true;
+  }
+
+  /** Makes walls, houses, the bridge and street furniture solid. */
+  addStructures(solids: readonly Solid[]): void {
+    for (const { thing, corners } of solids) {
+      const description = RAPIER.ColliderDesc.convexHull(corners);
+      if (!description) throw new Error(`Could not build a solid shape for a ${thing}`);
+      this.addStatic(description.setFriction(0.8), thing);
+      this.builtCount += 1;
+    }
   }
 
   addTerrain(heights: Float32Array): void {
@@ -57,7 +106,7 @@ export class PhysicsManager {
       y: 1,
       z: REGION_SIZE,
     }).setFriction(0.9);
-    this.ground = this.world.createCollider(description);
+    this.ground = this.addStatic(description, 'ground');
   }
 
   addRocks(source: RockColliderSource): void {
@@ -79,13 +128,20 @@ export class PhysicsManager {
         .setTranslation(position.x, position.y, position.z)
         .setRotation({ x: rotation.x, y: rotation.y, z: rotation.z, w: rotation.w })
         .setFriction(0.8);
-      this.world.createCollider(description);
+      this.addStatic(description, 'rock');
       this.rockCount += 1;
     }
   }
 
-  /** Must run once after adding solid objects, and then once per fixed step. */
+  /**
+   * Must run once after adding solid objects, and then once per fixed step. Thousands of
+   * motionless walls would cost time on every step, so nothing happens until they change.
+   * Walkers move themselves; once there are loose objects that fall and roll, this has to
+   * run every time.
+   */
   step(seconds: number): void {
+    if (!this.changed) return;
+    this.changed = false;
     this.world.timestep = seconds;
     this.world.step();
   }
@@ -97,13 +153,74 @@ export class PhysicsManager {
     ignore?: RAPIER.Collider,
   ): RayHit | null {
     const ray = new RAPIER.Ray(origin, direction);
-    const hit = this.world.castRay(ray, maxDistance, true, undefined, undefined, ignore);
+    const hit = this.world.castRayAndGetNormal(ray, maxDistance, true, undefined, undefined, ignore);
     if (!hit) return null;
     return {
       point: origin.clone().addScaledVector(direction, hit.timeOfImpact),
+      normal: new Vector3(hit.normal.x, hit.normal.y, hit.normal.z),
       distance: hit.timeOfImpact,
-      isGround: hit.collider.handle === this.ground?.handle,
+      thing: this.things.get(hit.collider.handle) ?? 'ground',
     };
+  }
+
+  /** The ground that a foot would rest on at x, z, close to a given height. */
+  groundBelow(
+    x: number,
+    z: number,
+    near: number,
+    ignore?: RAPIER.Collider,
+  ): { height: number; normal: Vector3 } | null {
+    const ray = new RAPIER.Ray({ x, y: near + FOOT_ABOVE, z }, { x: 0, y: -1, z: 0 });
+    const reach = FOOT_ABOVE + FOOT_BELOW;
+    const hit = this.world.castRayAndGetNormal(ray, reach, true, undefined, undefined, ignore);
+    // A ray that starts inside something solid says nothing about the ground.
+    if (!hit || hit.timeOfImpact <= 0) return null;
+    const { x: nx, y: ny, z: nz } = hit.normal;
+    const normal = ny > FLAT_ENOUGH ? new Vector3(nx, ny, nz) : new Vector3(0, 1, 0);
+    return { height: near + FOOT_ABOVE - hit.timeOfImpact, normal };
+  }
+
+  /** How far a ball can travel before it touches something solid, up to `reach`. */
+  freeDistance(
+    from: Vector3,
+    direction: Vector3,
+    reach: number,
+    radius: number,
+    ignore?: RAPIER.Collider,
+  ): number {
+    let ball = this.balls.get(radius);
+    if (!ball) this.balls.set(radius, (ball = new RAPIER.Ball(radius)));
+    const hit = this.world.castShape(
+      from, UPRIGHT, direction, ball, 0, reach, true, undefined, undefined, ignore,
+    );
+    // Stay a little away, or the next cast along the same wall would start by touching it.
+    return hit ? Math.max(0, hit.time_of_impact - 0.02) : reach;
+  }
+
+  /** Whether a standing person fits at a spot without touching anything. */
+  hasRoom(feet: Vector3, ignore?: RAPIER.Collider): boolean {
+    // Raised a little, because the round bottom of the body touches sloping ground early.
+    const middle = { x: feet.x, y: feet.y + 1.04, z: feet.z };
+    return !this.world.intersectionWithShape(
+      middle, UPRIGHT, this.personShape, undefined, undefined, ignore,
+    );
+  }
+
+  /** The closest place around a spot where a person fits, or the spot itself if there is none. */
+  findRoom(feet: Vector3, ignore?: RAPIER.Collider): Vector3 {
+    if (this.hasRoom(feet, ignore)) return feet;
+    for (const radius of [0.5, 1, 1.6, 2.4, 3.4]) {
+      for (let i = 0; i < 12; i += 1) {
+        const angle = (i / 12) * Math.PI * 2;
+        const x = feet.x + Math.cos(angle) * radius;
+        const z = feet.z + Math.sin(angle) * radius;
+        const ground = this.groundBelow(x, z, feet.y, ignore);
+        if (!ground) continue;
+        const candidate = new Vector3(x, ground.height + 0.04, z);
+        if (this.hasRoom(candidate, ignore)) return candidate;
+      }
+    }
+    return feet;
   }
 
   dispose(): void {

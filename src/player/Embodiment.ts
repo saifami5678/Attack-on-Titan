@@ -1,0 +1,137 @@
+import { Vector3 } from 'three';
+import type { View } from '../core/Configuration';
+import type { Character } from '../people/Characters';
+import type { GroundSpot } from '../people/Footwork';
+import type { PhysicsManager } from '../physics/PhysicsManager';
+import type { QualityPreset } from '../rendering/QualityPresets';
+import type { WorldManager } from '../world/WorldManager';
+import { FollowCamera } from './FollowCamera';
+import { PlayerAvatar } from './PlayerAvatar';
+import type { PlayerController } from './PlayerController';
+
+/** Beyond this distance a person is smaller than a pixel or two. */
+const VISIBLE_DISTANCE = 320;
+/** Closer to the middle of the head than this, the view would be inside it. */
+const INSIDE_HEAD = 0.24;
+/** The view never dips below the surface: the world under water is not drawn. */
+const ABOVE_WATER = 0.14;
+
+export interface Look {
+  yaw: number;
+  pitch: number;
+}
+
+export interface ViewSettings {
+  view: View;
+  /** Metres behind the body. */
+  cameraDistance: number;
+  /** Whether the view moves along with the head while walking. */
+  headBob: boolean;
+}
+
+/**
+ * Ties the solid body that walks, the person that is drawn and the two ways of seeing
+ * through them together: out of their eyes, or from behind their shoulder.
+ */
+export class Embodiment {
+  private avatar: PlayerAvatar | null = null;
+  private preset: QualityPreset | null = null;
+  private physics: PhysicsManager | null = null;
+  private player: PlayerController | null = null;
+  private readonly camera = new FollowCamera();
+
+  constructor(private readonly world: WorldManager) {}
+
+  /** Loads a person and lets them take the place of the current one. */
+  async dress(character: Character, preset: QualityPreset): Promise<void> {
+    if (this.avatar?.character === character && this.preset === preset) return;
+    const next = await PlayerAvatar.load(character, this.world.uniforms, preset, {
+      probe: (x, z, near) => this.probe(x, z, near),
+      disturbWater: (x, z, strength) => this.world.disturbWater(x, z, strength),
+    });
+    const { avatar: old } = this;
+    if (old) {
+      next.moveTo(old.yaw);
+      next.object.visible = old.object.visible;
+      old.dispose();
+    }
+    this.avatar = next;
+    this.preset = preset;
+    this.world.scene.add(next.object);
+  }
+
+  /** Starts in a new world. */
+  enter(physics: PhysicsManager, player: PlayerController, yaw: number): void {
+    this.physics = physics;
+    this.player = player;
+    this.avatar?.moveTo(yaw);
+  }
+
+  /** Call after the player was moved somewhere else. */
+  moved(yaw: number): void {
+    this.avatar?.moveTo(yaw);
+    this.camera.reset();
+  }
+
+  /** Lets a standing body turn to face a direction. */
+  turnTo(yaw: number): void {
+    this.avatar?.turnTo(yaw);
+  }
+
+  resetCamera(): void {
+    this.camera.reset();
+  }
+
+  /** Direction the body faces. */
+  get yaw(): number {
+    return this.avatar?.yaw ?? 0;
+  }
+
+  /** Solid ground below a foot. */
+  private probe(x: number, z: number, near: number): GroundSpot | null {
+    return this.physics?.groundBelow(x, z, near, this.player?.bodyCollider) ?? null;
+  }
+
+  /** Moves the drawn body. Runs in every mode, so that nobody freezes when left alone. */
+  update(seconds: number, blend: number, look: Look | null, view: View): void {
+    if (this.player) this.avatar?.update(seconds, this.player, blend, look, view);
+  }
+
+  /** Works out where the view belongs while being the player. */
+  viewpoint(seconds: number, look: Look, settings: ViewSettings, out: Vector3): Vector3 {
+    const { avatar, player, physics } = this;
+    if (!avatar || !player || !physics) return out;
+    if (settings.view === 'first') {
+      avatar.eyePosition(player, settings.headBob ? 0.7 : 0, out);
+      const level = this.world.waterLevelAt(out.x, out.z);
+      if (level !== null) out.y = Math.max(out.y, level + ABOVE_WATER);
+      return out;
+    }
+    const feet = avatar.object.position;
+    return this.camera.place(
+      seconds,
+      feet,
+      avatar.shoulderHeight(player),
+      look.yaw,
+      look.pitch,
+      settings.cameraDistance,
+      (from, direction, reach, radius) =>
+        physics.freeDistance(from, direction, reach, radius, player.bodyCollider),
+      (x, z) => this.world.waterLevelAt(x, z),
+      out,
+    );
+  }
+
+  /** Hides what the viewer must not see: their own head from inside, and tiny far-away people. */
+  showTo(eye: Vector3): void {
+    const { avatar, player } = this;
+    if (!avatar || !player) return;
+    avatar.object.visible = eye.distanceTo(avatar.object.position) < VISIBLE_DISTANCE;
+    avatar.showsHead = eye.distanceTo(avatar.eyePosition(player, 1, new Vector3())) > INSIDE_HEAD;
+  }
+
+  dispose(): void {
+    this.avatar?.dispose();
+    this.avatar = null;
+  }
+}

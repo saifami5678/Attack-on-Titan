@@ -176,9 +176,10 @@ void main() {
 		colour = mix( colour, texture2D( uBloom, vUv ).rgb, uBloomAmount );
 	#endif
 
-	// In dim light human eyes lose colour and favour blue.
+	// In dim light human eyes lose colour and favour blue. Around a lamp they see colours again.
 	float brightness = dot( colour, vec3( 0.2126, 0.7152, 0.0722 ) );
-	colour = mix( colour, brightness * vec3( 0.78, 0.94, 1.3 ), uNight * 0.55 );
+	float warmth = smoothstep( 0.0, 0.5, ( colour.r - colour.b ) / max( colour.r, 1e-5 ) );
+	colour = mix( colour, brightness * vec3( 0.78, 0.94, 1.3 ), uNight * 0.55 * ( 1.0 - 0.9 * warmth ) );
 
 	// Standing in shade under a bright sky, eyes adapt to both at once. Landscape
 	// photographers do the same with a graduated filter; this evens out the two.

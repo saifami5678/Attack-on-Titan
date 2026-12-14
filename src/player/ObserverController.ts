@@ -5,7 +5,7 @@ import { REGION_SIZE } from '../world/WorldCoordinates';
 /** The observer stays below the clouds and near the generated land. */
 const CEILING = 2300;
 const REACH = REGION_SIZE / 2 + 1400;
-const GROUND_CLEARANCE = 1.2;
+const GROUND_CLEARANCE = 0.9;
 const SPRINT = 4;
 const ZOOMED_FIELD_OF_VIEW = 14;
 
@@ -47,7 +47,7 @@ export class ObserverController {
     yaw: number,
     pitch: number,
     cruiseSpeed: number,
-    groundHeight: (x: number, z: number) => number | null,
+    lowest: (x: number, z: number) => number | null,
   ): void {
     const forwardX = -Math.sin(yaw) * Math.cos(pitch);
     const forwardY = Math.sin(pitch);
@@ -66,7 +66,7 @@ export class ObserverController {
 
     this.position.x = clamp(this.position.x, -REACH, REACH);
     this.position.z = clamp(this.position.z, -REACH, REACH);
-    const ground = groundHeight(this.position.x, this.position.z);
+    const ground = lowest(this.position.x, this.position.z);
     const floor = ground === null ? -Infinity : ground + GROUND_CLEARANCE;
     this.position.y = Math.max(floor, Math.min(CEILING, this.position.y));
   }

@@ -1,5 +1,6 @@
-import type { Configuration } from '../core/Configuration';
-import type { AppMode, Engine, InspectionReport } from '../core/Engine';
+import type { Configuration, View } from '../core/Configuration';
+import type { AppMode, Engine } from '../core/Engine';
+import type { InspectionReport } from '../core/Inspector';
 import { compassName } from '../world/WorldCoordinates';
 import { DebugPanel } from './DebugPanel';
 import { SimulationPanel } from './SimulationPanel';
@@ -8,6 +9,17 @@ import { button, element, setText } from './dom';
 /** Text readings refresh this often; faster would be unreadable and waste effort. */
 const REFRESH_MILLISECONDS = 150;
 const NOTICE_MILLISECONDS = 2200;
+/** The list of keys disappears this long after the mouse was captured. */
+const HINT_MILLISECONDS = 9000;
+
+const VIEW_NAMES: Readonly<Record<View, string>> = { first: 'First person', third: 'Third person' };
+
+/** A button that also shows the key that does the same. */
+function keyButton(label: string, key: string, onClick: () => void): HTMLButtonElement {
+  const node = button(label, 'plain-button', onClick);
+  node.append(element('kbd', '', key));
+  return node;
+}
 
 /** Everything shown on top of the world while exploring. */
 export class HUD {
@@ -19,24 +31,40 @@ export class HUD {
   private readonly frameRate = element('span', 'fps');
   private readonly frameDetail = element('span', 'fps-detail');
   private readonly hint = element('p', 'hint');
+  private readonly playActions = element('div', 'hud-actions');
+  private readonly observeActions = element('div', 'hud-actions');
   private readonly notice = element('p', 'notice');
   private readonly inspection = element('section', 'inspection panel');
   private readonly crosshair = element('div', 'crosshair');
   private noticeTimer: ReturnType<typeof setTimeout> | undefined;
+  private hintTimer: ReturnType<typeof setTimeout> | undefined;
   private mode: AppMode = 'menu';
+  private captured = false;
 
   constructor(
     private readonly engine: Engine,
-    configuration: Configuration,
+    private readonly configuration: Configuration,
   ) {
     this.simulation = new SimulationPanel(engine, configuration);
     this.inspection.hidden = true;
     this.notice.setAttribute('role', 'status');
 
-    const menuButton = button('Menu', 'plain-button', () => engine.setMode('menu'));
-    const switchButton = button('Switch mode', 'plain-button', () =>
-      engine.setMode(this.mode === 'play' ? 'observe' : 'play'),
+    const viewLabel = document.createTextNode('');
+    const viewButton = keyButton('', 'C', () => engine.changeView());
+    viewButton.prepend(viewLabel);
+    const showView = (): void => {
+      viewLabel.data = VIEW_NAMES[configuration.settings.view === 'first' ? 'third' : 'first'];
+      this.showHint();
+    };
+    this.playActions.append(
+      viewButton,
+      keyButton('Leave the body and fly', 'V', () => engine.setMode('observe')),
     );
+    this.observeActions.append(
+      keyButton('Become the player here', 'B', () => engine.becomePlayer()),
+      keyButton('Return to your body', 'V', () => engine.setMode('play')),
+    );
+    const menuButton = keyButton('Menu', 'M', () => engine.setMode('menu'));
 
     this.root = element(
       'div',
@@ -45,7 +73,7 @@ export class HUD {
         'header',
         'hud-top',
         element('div', 'place panel', this.modeName, this.place),
-        element('div', 'hud-actions', switchButton, menuButton),
+        element('div', 'hud-actions', this.playActions, this.observeActions, menuButton),
         element('div', 'performance panel', this.frameRate, this.frameDetail),
       ),
       this.debug.root,
@@ -58,13 +86,19 @@ export class HUD {
       this.root.classList.toggle('show-debug', configuration.settings.showDebugPanel);
     };
     showDebug();
+    showView();
     configuration.onChange((_, changed) => {
       if (changed.has('showDebugPanel')) showDebug();
+      if (changed.has('view')) showView();
     });
 
     const { events } = engine;
     events.on('modeChanged', ({ mode }) => this.showMode(mode));
-    events.on('captureChanged', (captured) => this.root.classList.toggle('is-captured', captured));
+    events.on('captureChanged', (captured) => {
+      this.captured = captured;
+      this.root.classList.toggle('is-captured', captured);
+      this.showHint();
+    });
     events.on('toggleInterface', () => this.root.classList.toggle('is-minimal'));
     events.on('notice', (text) => this.showNotice(text));
     events.on('inspected', (report) => this.showInspection(report));
@@ -78,12 +112,25 @@ export class HUD {
     this.root.dataset.mode = mode;
     if (mode === 'menu') return;
     setText(this.modeName, mode === 'play' ? 'Play' : 'Observe');
-    setText(
-      this.hint,
-      mode === 'play'
-        ? 'Click the world to look around. WASD to walk, Space to jump.'
-        : 'Click the world to look around. WASD to fly, wheel for speed, click land to inspect it.',
-    );
+    this.playActions.hidden = mode !== 'play';
+    this.observeActions.hidden = mode !== 'observe';
+    this.showHint();
+  }
+
+  /** Lists the keys of the current mode. Once the mouse steers the view, the list fades away. */
+  private showHint(): void {
+    const { view } = this.configuration.settings;
+    const keys =
+      this.mode === 'observe'
+        ? 'W A S D fly, Q and E down and up, wheel for speed, click to inspect, B to become the player where you point'
+        : view === 'third'
+          ? 'W A S D walk, Shift run, Space jump, wheel moves the camera, C for first person, V to leave the body'
+          : 'W A S D walk, Shift run, Space jump, C for third person, V to leave the body';
+    setText(this.hint, this.captured ? keys : `Click the world to look around. ${keys}`);
+    this.hint.classList.remove('is-gone');
+    clearTimeout(this.hintTimer);
+    if (!this.captured) return;
+    this.hintTimer = setTimeout(() => this.hint.classList.add('is-gone'), HINT_MILLISECONDS);
   }
 
   private showNotice(text: string): void {
@@ -100,18 +147,18 @@ export class HUD {
     this.inspection.hidden = report === null;
     if (!report) return;
     const { address } = report;
-    const rows: [string, string][] = [
-      ['Elevation', `${report.height.toFixed(0)} m`],
-      ['Slope', report.slopeDegrees === null ? 'unknown' : `${report.slopeDegrees.toFixed(0)}°`],
+    const rows: [string, string][] = [...report.details, ['Elevation', `${report.height.toFixed(0)} m`]];
+    if (report.slopeDegrees !== null) rows.push(['Slope', `${report.slopeDegrees.toFixed(0)}°`]);
+    rows.push(
       ['Distance', `${report.distance.toFixed(0)} m`],
       ['Position', `${report.x.toFixed(0)} east, ${(-report.z).toFixed(0)} north`],
       ['Cell', `${address.cellX}, ${address.cellZ}`],
       ['Region', `${address.regionX}, ${address.regionZ}`],
-    ];
+    );
     const list = element('dl', 'debug-list');
     for (const [name, value] of rows) list.append(element('dt', '', name), element('dd', '', value));
     this.inspection.replaceChildren(
-      element('h3', '', report.object === 'rock' ? 'Boulder' : (report.kind ?? 'Land')),
+      element('h3', '', report.name),
       list,
     );
   }

@@ -12,24 +12,31 @@ import {
   Vector3,
   type IUniform,
 } from 'three';
-import type { GroundTextureData } from '../workers/protocol';
+import type { MaterialTextureData } from '../workers/protocol';
 import { GROUND_LAYERS, GROUND_LIMITS } from '../world/GroundRules';
 import { applyWorldShading, replaceOnce, type WorldUniforms } from './WorldShading';
 
-export interface GroundTextures {
+/** Photographed materials, stacked in two layered images. */
+export interface MaterialTextures {
   colour: DataArrayTexture;
   detail: DataArrayTexture;
   /** Multiplier per layer that shifts each photo to its intended overall colour. */
   tints: Vector3[];
 }
 
+export type AverageColour = readonly [number, number, number];
+
 /** Realistic average colours for each layer. The photos supply the detail, these the overall tone. */
-const TARGET_COLOURS: readonly (readonly [number, number, number])[] = [
+export const GROUND_COLOURS: readonly AverageColour[] = [
   [0.085, 0.1, 0.038],
   [0.1, 0.1, 0.031],
   [0.15, 0.137, 0.118],
   [0.178, 0.172, 0.162],
   [0.8, 0.83, 0.88],
+  [0.175, 0.165, 0.148],
+  [0.178, 0.137, 0.092],
+  [0.074, 0.055, 0.031],
+  [0.168, 0.155, 0.13],
 ];
 
 function createArrayTexture(
@@ -58,8 +65,12 @@ function createArrayTexture(
   return texture;
 }
 
-export function createGroundTextures(data: GroundTextureData, anisotropy: number): GroundTextures {
-  const tints = TARGET_COLOURS.map(
+export function createMaterialTextures(
+  data: MaterialTextureData,
+  colours: readonly AverageColour[],
+  anisotropy: number,
+): MaterialTextures {
+  const tints = colours.map(
     (target, i) =>
       new Vector3(
         target[0] / Math.max(0.005, data.averages[i * 3]),
@@ -87,6 +98,8 @@ uniform vec3 uGroundTints[ ${GROUND_LAYERS.length} ];
 const TERRAIN_FUNCTIONS = /* glsl */ `
 ${GROUND_TEXTURE_PARS}
 uniform sampler2D uSurface;
+uniform float uTreeReach;
+float canopyLight = 1.0;
 
 struct Ground {
 	vec3 colour;
@@ -128,6 +141,10 @@ void addLayer( inout Ground ground, int layer, float amount, vec2 uv, vec2 uvX, 
 		float colourful = ( strongest - min( photo.r, min( photo.g, photo.b ) ) ) / max( strongest, 0.01 );
 		shift = mix( vec3( 1.08, 1.0, 0.8 ) * dot( shift, vec3( 0.3, 0.6, 0.1 ) ), shift, smoothstep( 0.22, 0.6, colourful ) );
 	}
+	// Last autumn's leaves have lost most of their colour.
+	if ( layer == 7 ) photo.rgb = mix( photo.rgb, vec3( dot( photo.rgb, vec3( 0.3, 0.6, 0.1 ) ) ) * vec3( 1.12, 1.0, 0.82 ), 0.6 );
+	// Chips of brick and shell on the roads are too colourful for a country track.
+	if ( layer == 6 ) photo.rgb = mix( photo.rgb, vec3( dot( photo.rgb, vec3( 0.3, 0.6, 0.1 ) ) ) * vec3( 1.06, 1.0, 0.92 ), 0.6 );
 	// Cracks between stones hold shadow and dirt.
 	if ( layer == 2 || layer == 3 ) shift *= 0.45 + 1.1 * photo.a;
 	ground.colour += photo.rgb * shift * tint * weight;
@@ -138,7 +155,7 @@ void addLayer( inout Ground ground, int layer, float amount, vec2 uv, vec2 uvX, 
 }
 
 // "overall" is the steepness of the surrounding hillside, which decides what grows there.
-Ground describeGround( vec3 p, vec3 up, float overall, float flow, float viewDistance, float dither ) {
+Ground describeGround( vec3 p, vec3 up, float overall, float flow, Site site, float viewDistance, float dither ) {
 	vec4 wide = texture2D( uNoise, p.xz / 1270.0 );
 	vec4 close = texture2D( uNoise, p.xz / 173.0 );
 	float steep = mix( overall, 1.0 - up.y, 0.28 ) + ( close.r - 0.5 ) * 0.08 + ( wide.b - 0.5 ) * 0.05;
@@ -153,11 +170,20 @@ Ground describeGround( vec3 p, vec3 up, float overall, float flow, float viewDis
 	float alpine = smoothstep( ${limit(GROUND_LIMITS.alpineStart)}, ${limit(GROUND_LIMITS.alpineFull)}, p.y + ( close.b - 0.5 ) * 160.0 );
 	float moss = clamp( smoothstep( 0.02, 0.07, steep ) * 0.75 + alpine + ( wide.g - 0.55 ) * 0.5, 0.0, 1.0 );
 
-	float left = 1.0 - snow;
+	// People's work and water come first, then the natural ground fills what is left.
+	vec4 fine = texture2D( uNoise, p.xz / 11.0 );
+	float pavingAmount = smoothstep( -0.16, 0.16, site.paving + ( fine.r - 0.5 ) * 0.7 );
+	float roadAmount = smoothstep( -0.75, 0.35, site.road + ( fine.r - 0.5 ) * 2.6 + ( close.a - 0.5 ) * 0.6 ) * ( 1.0 - pavingAmount );
+	float bedAmount = ( 1.0 - smoothstep( 0.05, 0.55, site.dry + ( fine.b - 0.5 ) * 0.7 ) ) * ( 1.0 - pavingAmount - roadAmount );
+	float settled = 1.0 - pavingAmount - roadAmount - bedAmount;
+	snow *= settled;
+	float left = settled - snow;
 	float rockAmount = rock * left;
 	left -= rockAmount;
 	float screeAmount = scree * left;
 	left -= screeAmount;
+	float litterAmount = smoothstep( 0.3, 0.75, site.canopy + ( fine.r - 0.5 ) * 0.7 ) * 0.92 * left;
+	left -= litterAmount;
 	float mossAmount = moss * left;
 	float grassAmount = left - mossAmount;
 
@@ -215,6 +241,24 @@ Ground describeGround( vec3 p, vec3 up, float overall, float flow, float viewDis
 		if ( facing.y > SKIP ) addLayer( ground, 3, rockAmount * facing.y, p.xz / size, dx.xz / size, dy.xz / size, 0, tone, 1.1 );
 		if ( facing.z > SKIP ) addLayer( ground, 3, rockAmount * facing.z, vec2( p.x, -p.y ) / size, vec2( dx.x, -dx.y ) / size, vec2( dy.x, -dy.y ) / size, 2, tone, 1.1 );
 	}
+	if ( pavingAmount > 0.01 ) {
+		// Feet and cart wheels polish the middle of a street; dirt gathers at its edges.
+		float worn = smoothstep( 0.0, 2.2, site.paving );
+		addLayer( ground, 5, pavingAmount, p.xz / 2.7, dx.xz / 2.7, dy.xz / 2.7, 0, vec3( 0.7 + 0.3 * worn ) * ( 0.82 + close.g * 0.36 ), 1.15 );
+	}
+	if ( roadAmount > 0.01 ) {
+		addLayer( ground, 6, roadAmount, p.xz / 3.1, dx.xz / 3.1, dy.xz / 3.1, 0, vec3( 0.8 + close.r * 0.4 ), 0.9 );
+	}
+	if ( litterAmount > 0.01 ) {
+		// Where trees are too far away to be drawn one by one, the ground takes on their colour.
+		float leafy = smoothstep( uTreeReach * 0.72, uTreeReach * 0.96, viewDistance );
+		vec3 litterTint = mix( vec3( 0.75 + close.r * 0.5 ), vec3( 0.34, 0.62, 0.48 ) * ( 0.7 + fine.r * 0.6 ), leafy );
+		if ( nearShare > 0.01 ) addLayer( ground, 7, litterAmount * nearShare, p.xz / 2.9, dx.xz / 2.9, dy.xz / 2.9, 0, litterTint, 1.0 );
+		if ( farShare > 0.01 ) addLayer( ground, 7, litterAmount * farShare, p.zx / 14.0, dx.zx / 14.0, dy.zx / 14.0, 3, litterTint, 0.8 );
+	}
+	if ( bedAmount > 0.01 ) {
+		addLayer( ground, 8, bedAmount, p.xz / 2.3, dx.xz / 2.3, dy.xz / 2.3, 0, vec3( 0.8 + close.b * 0.4 ), 1.0 );
+	}
 	if ( snow > 0.01 ) {
 		addLayer( ground, 4, snow, p.xz / 7.0, dx.xz / 7.0, dy.xz / 7.0, 0, vec3( 1.0 ), 0.45 );
 	}
@@ -224,7 +268,10 @@ Ground describeGround( vec3 p, vec3 up, float overall, float flow, float viewDis
 	ground.roughness /= ground.total;
 	ground.occlusion /= ground.total;
 	// Damp soil along streams is darker and slightly shinier.
-	float damp = smoothstep( 0.55, 0.95, flow ) * ( 1.0 - snow );
+	float damp = max(
+		smoothstep( 0.55, 0.95, flow ) * ( settled - snow ),
+		1.0 - smoothstep( 0.0, 0.5, site.dry + ( fine.g - 0.5 ) * 0.3 )
+	);
 	ground.colour *= 1.0 - damp * 0.35;
 	ground.roughness = mix( ground.roughness, 0.62, damp * 0.6 );
 	return ground;
@@ -239,7 +286,7 @@ export interface TerrainMaterialOptions {
 
 export function createTerrainMaterial(
   uniforms: WorldUniforms,
-  textures: GroundTextures,
+  textures: MaterialTextures,
   options: TerrainMaterialOptions,
 ): MeshStandardMaterial | MeshLambertMaterial {
   // Both scatter light alike; the simpler one leaves out the faint shine of damp ground.
@@ -259,7 +306,8 @@ export function createTerrainMaterial(
   material.onBeforeCompile = (shader) => {
     applyWorldShading(shader, uniforms, {
       fragmentFunctions: TERRAIN_FUNCTIONS,
-      distant: options.distant,
+      // The region's shadow map says nothing about the land outside it.
+      sunlight: options.distant ? '1.0' : 'sunlightReaching( vWorldPoint, 0.0 ) * canopyLight',
     });
     Object.assign(shader.uniforms, own);
 
@@ -268,14 +316,21 @@ export function createTerrainMaterial(
 	vec3 groundUp = transformNormalByInverseViewMatrix( normalize( vNormal ), viewMatrix );
 	float overallSteepness = 1.0 - groundUp.y;
 	float groundFlow = 0.0;
-	float shelter = 1.0;`
+	float shelter = 1.0;
+	Site site = Site( 100.0, -100.0, -100.0, 0.0 );`
       : /* glsl */ `
 	vec4 surface = texture2D( uSurface, surfaceUv( vWorldPoint.xz ) );
 	vec3 groundUp = normalize( vec3( surface.x, sqrt( max( 0.0, 1.0 - dot( surface.xy, surface.xy ) ) ), surface.y ) );
 	vec2 hillside = textureLod( uSurface, surfaceUv( vWorldPoint.xz ), 3.0 ).xy;
 	float overallSteepness = 1.0 - sqrt( max( 0.0, 1.0 - dot( hillside, hillside ) ) );
 	float groundFlow = surface.z;
-	float shelter = surface.w;`;
+	Site site = siteAt( vWorldPoint.xz );
+	// Beneath trees the sky is mostly hidden. Close by, each tree throws its own shadow as well.
+	float shelter = surface.w * mix( 1.0, 0.5, site.canopy );
+	float groundAway = length( vViewPosition );
+	float treetops = smoothstep( uTreeReach * 0.72, uTreeReach * 0.96, groundAway );
+	canopyLight = 1.0 - site.canopy * mix( mix( 0.25, 0.87, smoothstep( 22.0, 48.0, groundAway ) ), 0.2, treetops );
+	shelter = mix( shelter, surface.w, treetops );`;
 
     let fragment = shader.fragmentShader;
     fragment = replaceOnce(
@@ -283,7 +338,7 @@ export function createTerrainMaterial(
       '#include <map_fragment>',
       /* glsl */ `${surface}
 	float groundDither = fract( 52.9829189 * fract( dot( gl_FragCoord.xy, vec2( 0.06711056, 0.00583715 ) ) ) );
-	Ground ground = describeGround( vWorldPoint, groundUp, overallSteepness, groundFlow, length( vViewPosition ), groundDither );
+	Ground ground = describeGround( vWorldPoint, groundUp, overallSteepness, groundFlow, site, length( vViewPosition ), groundDither );
 	diffuseColor.rgb = ground.colour;`,
     );
     if (options.rich) {
@@ -308,7 +363,13 @@ export function createTerrainMaterial(
 	// Loose soil and leaves shade themselves, so they lack the sheen of a smooth surface.
 	reflectedLight.directSpecular *= mix( 0.1, 0.8, smoothstep( 0.55, 0.95, groundFlow ) );
 	reflectedLight.indirectDiffuse *= openness;
-	reflectedLight.indirectSpecular *= openness;`,
+	reflectedLight.indirectSpecular *= openness;
+	// Beneath trees, light has been filtered by leaves: greener, and partly from the sun.
+	float beneath = site.canopy * ( 1.0 - smoothstep( 90.0, 260.0, length( vViewPosition ) ) );
+	reflectedLight.indirectDiffuse *= mix( vec3( 1.0 ), vec3( 1.05, 1.1, 0.72 ), beneath );
+	reflectedLight.indirectDiffuse += uLightColour * uLightDirection.y * diffuseColor.rgb * vec3( 0.95, 1.05, 0.6 ) * 0.03 * beneath;
+	reflectedLight.indirectDiffuse += diffuseColor.rgb * openness * streetBounce( smoothstep( -5.0, 0.5, site.paving ) );
+	reflectedLight.indirectDiffuse += diffuseColor.rgb * lampLight( vWorldPoint, 0.0 );`,
     );
     shader.fragmentShader = fragment;
   };

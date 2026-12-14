@@ -78,6 +78,37 @@ export function checkbox(
   return element('label', 'setting setting-check', input, element('span', 'setting-name', label));
 }
 
+export interface Segments<T extends string> {
+  root: HTMLElement;
+  set: (value: T) => void;
+}
+
+/** A row of buttons of which exactly one is chosen. */
+export function segments<T extends string>(options: {
+  label: string;
+  /** Each button gets this as a data attribute, so that it can be found by tests. */
+  name: string;
+  choices: readonly { value: T; label: string }[];
+  value: T;
+  onChoose: (value: T) => void;
+}): Segments<T> {
+  const root = element('div', 'segments');
+  root.setAttribute('role', 'radiogroup');
+  root.setAttribute('aria-label', options.label);
+  const nodes = options.choices.map(({ value, label }) => {
+    const node = button(label, 'segment', () => options.onChoose(value));
+    node.setAttribute('role', 'radio');
+    node.dataset[options.name] = value;
+    root.append(node);
+    return { value, node };
+  });
+  const set = (current: T): void => {
+    for (const { value, node } of nodes) node.setAttribute('aria-checked', String(value === current));
+  };
+  set(options.value);
+  return { root, set };
+}
+
 /** 9.25 -> "09:15" */
 export function formatClock(hour: number, minute: number): string {
   return `${String(hour).padStart(2, '0')}:${String(minute).padStart(2, '0')}`;

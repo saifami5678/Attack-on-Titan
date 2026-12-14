@@ -1,4 +1,7 @@
 import type { Direction } from '../simulation/Celestial';
+import type { WaterPiece } from '../world/WaterGeometry';
+import type { LampLight } from '../world/landscape/LampLight';
+import type { LandscapePlan } from '../world/landscape/Landscape';
 
 /** The messages exchanged between the app and its background workers. */
 
@@ -30,6 +33,21 @@ export interface WorldData {
   distantPositions: Float32Array<ArrayBuffer>;
   distantNormals: Float32Array<ArrayBuffer>;
   distantIndices: Uint32Array<ArrayBuffer>[];
+  /** Where the town, roads and waterways are. */
+  plan: LandscapePlan;
+  water: WaterPiece[];
+  /** See WaveTexture.ts. */
+  waves: Uint8Array<ArrayBuffer>;
+  /** Height of the water surface per height sample; see Waterways.ts. */
+  waterLevels: Float32Array<ArrayBuffer>;
+  /** What people and water did to the ground; see SiteMaps.ts. */
+  siteMap: Uint8Array<ArrayBuffer>;
+  /** Heights of walls, houses and treetops above the ground; see SiteMaps.ts. */
+  tops: Uint8Array<ArrayBuffer>;
+  /** TREE_STRIDE numbers per tree; see ForestPlacement.ts. */
+  trees: Float32Array<ArrayBuffer>;
+  /** How brightly street lamps light each spot of the town; see LampLight.ts. */
+  lampLight: LampLight;
   generationMilliseconds: number;
 }
 
@@ -41,7 +59,10 @@ export interface EnvironmentData {
   /** Colour and strength of the main light (sun by day, moon by night). */
   directLight: [number, number, number];
   directIsMoon: boolean;
-  terrainShadow: Uint8Array<ArrayBuffer>;
+  /** Light reaching the ground, where walls and houses also throw shadows. */
+  groundShadow: Uint8Array<ArrayBuffer>;
+  /** Light reaching things high above the ground, shaded by mountains only. */
+  skylineShadow: Uint8Array<ArrayBuffer>;
   illuminance: number;
   milliseconds: number;
 }
@@ -53,13 +74,14 @@ export type WorldResponse =
   | { type: 'error'; message: string };
 
 export interface TextureRequest {
-  /** Folder that holds the ground textures. */
+  /** Folder that holds the textures. */
   baseUrl: string;
   names: string[];
   size: number;
 }
 
-export interface GroundTextureData {
+/** A set of photographed materials packed into two layered images. */
+export interface MaterialTextureData {
   size: number;
   layers: number;
   /** Red, green, blue = colour; alpha = height. */
@@ -71,5 +93,5 @@ export interface GroundTextureData {
 }
 
 export type TextureResponse =
-  | { type: 'textures'; data: GroundTextureData }
+  | { type: 'textures'; data: MaterialTextureData }
   | { type: 'error'; message: string };
