@@ -1,4 +1,4 @@
-import { GradientNoise, mix, smoothstep } from '../Noise';
+﻿import { GradientNoise, mix, smoothstep, terrace } from '../Noise';
 import { HEIGHTMAP_SIZE, SAMPLE_SPACING } from '../TerrainGenerator';
 import { REGION_SIZE } from '../WorldCoordinates';
 import type { WorldSeed } from '../WorldSeed';
@@ -26,8 +26,8 @@ const TOWN_PASSAGE = 72;
 const TOWN_KEEP_OUT = 48;
 /** How deep the river's surface lies below the surrounding ground. */
 const BANK_HEIGHT = 1.5;
-const LAKE_LONG = 300;
-const LAKE_WIDE = 205;
+/** Height of each of the old river terraces beside the banks. */
+const TERRACE_STEP = 2.6;
 
 export interface Lake extends Point {
   level: number;
@@ -65,14 +65,19 @@ function createLakeShape(lake: Lake, seed: WorldSeed): (x: number, z: number) =>
     const dx = x - lake.x;
     const dz = z - lake.z;
     const along = (dx * cos + dz * sin) / lake.longRadius;
-    const across = (dz * cos - dx * sin) / lake.wideRadius;
-    const bays = noise.fractal(x / 230, z / 230, 3) * 0.42;
+    // One end is broader than the other, as where a valley opens out.
+    const across = (dz * cos - dx * sin) / (lake.wideRadius * Math.max(0.3, 1 + 0.22 * along));
+    // Wide bays and headlands, and smaller coves along them.
+    const bays = noise.fractal(x / 260, z / 260, 3) * 0.5 + noise.sample(x / 90 + 21.3, z / 90) * 0.1;
     return (Math.sqrt(along * along + across * across) - 1 + bays) * small;
   };
 }
 
 function chooseLake(grid: PlanningGrid, town: TownSite, seed: WorldSeed): Lake {
   const random = seed.stream('lake/site');
+  const size = seed.stream('lake/size');
+  const long = size.range(250, 350);
+  const wide = long * size.range(0.58, 0.78);
   let best: Lake | null = null;
   let bestScore = Infinity;
   const limit = REGION_SIZE / 2 - 520;
@@ -91,8 +96,8 @@ function chooseLake(grid: PlanningGrid, town: TownSite, seed: WorldSeed): Lake {
       let inside = 0;
       for (let i = 0; i < 24; i += 1) {
         const around = (i / 24) * Math.PI * 2;
-        const u = Math.cos(around) * LAKE_LONG;
-        const v = Math.sin(around) * LAKE_WIDE;
+        const u = Math.cos(around) * long;
+        const v = Math.sin(around) * wide;
         rim.push(grid.heights[grid.nodeAt(x + u * cos - v * sin, z + u * sin + v * cos)]);
         inside += grid.heights[grid.nodeAt(x + (u * cos - v * sin) * 0.5, z + (u * sin + v * cos) * 0.5)];
       }
@@ -104,7 +109,7 @@ function chooseLake(grid: PlanningGrid, town: TownSite, seed: WorldSeed): Lake {
       const score = digging + cutting * 0.7 + Math.max(0, level - rim[0]) * 2 + ring * 1.5;
       if (score < bestScore) {
         bestScore = score;
-        best = { x, z, level, turn, longRadius: LAKE_LONG, wideRadius: LAKE_WIDE };
+        best = { x, z, level, turn, longRadius: long, wideRadius: wide };
       }
     }
   }
@@ -137,7 +142,7 @@ interface RiverLeg {
   endLevel: number;
 }
 
-/** Finds a course for the river that mostly runs downhill and cuts through as little land as possible. */
+/** Finds a course for water that mostly runs downhill and cuts through as little land as possible. */
 function planLeg(
   grid: PlanningGrid,
   from: Point,
@@ -269,14 +274,19 @@ function planRiver(
     const after = rough[Math.min(rough.length - 1, i + 1)];
     const length = Math.hypot(after.x - before.x, after.z - before.z) || 1;
     const fromTown = Math.hypot(point.x - town.x, point.z - town.z) - town.radius;
+    const sideX = -(after.z - before.z) / length;
+    const sideZ = (after.x - before.x) / length;
+    // On a level plain a river swings in wide loops; between hills it keeps to the valley.
+    const left = grid.heights[grid.nodeAt(point.x + sideX * 45, point.z + sideZ * 45)];
+    const right = grid.heights[grid.nodeAt(point.x - sideX * 45, point.z - sideZ * 45)];
+    const plain = 1 - smoothstep(0.03, 0.12, Math.abs(left - right) / 90);
     const freedom =
       smoothstep(TOWN_PASSAGE, TOWN_PASSAGE + 120, fromTown) *
       smoothstep(0, 18, Math.min(i, rough.length - 1 - i));
-    const shift = noise.fractal((i * RIVER_SPACING) / 150, 3.7, 2) * 34 * freedom;
-    return {
-      x: point.x - ((after.z - before.z) / length) * shift,
-      z: point.z + ((after.x - before.x) / length) * shift,
-    };
+    const along = (i * RIVER_SPACING) / 150;
+    const loops = noise.sample(along / 2.6 + 5.1, -8.4) * 30 * plain;
+    const shift = (noise.fractal(along, 3.7, 2) * 30 + loops) * freedom;
+    return { x: point.x + sideX * shift, z: point.z + sideZ * shift };
   });
   const line = resampleLine(smoothLine(course, 2), RIVER_SPACING);
 
@@ -304,6 +314,24 @@ function planRiver(
       depth: mix(0.65, 2.5, smoothstep(0, 0.6, t)) * mix(0.5, 1, calm),
     };
   });
+}
+
+/**
+ * How clearly a spot lies on the inside of a bend of the river, 0 to 1: the side the
+ * river turns towards.
+ */
+function insideOfBend(river: readonly RiverPoint[], i: number, x: number, z: number): number {
+  const before = river[Math.max(0, i - 4)];
+  const point = river[i];
+  const after = river[Math.min(river.length - 1, i + 4)];
+  const inX = point.x - before.x;
+  const inZ = point.z - before.z;
+  const outX = after.x - point.x;
+  const outZ = after.z - point.z;
+  const turn = Math.atan2(inX * outZ - inZ * outX, inX * outX + inZ * outZ);
+  const side = outX * (z - point.z) - outZ * (x - point.x);
+  if (side * turn <= 0) return 0;
+  return smoothstep(0.12, 0.35, Math.abs(turn));
 }
 
 /** Digs the river's bed and shapes its banks. */
@@ -346,12 +374,20 @@ function carveRiver(
     const { level } = point;
     if (fromBank < 0) {
       const middle = Math.min(1, -fromBank / point.halfWidth);
-      const bed = level - 0.3 - point.depth * Math.sqrt(middle) * 0.95;
+      let bed = level - 0.3 - point.depth * Math.sqrt(middle) * 0.95;
+      // On the inside of a bend the water slows down and drops gravel, which builds a bar
+      // that rises just out of the water.
+      const bar = insideOfBend(river, i, x, z) * (1 - smoothstep(0.2, 0.6, middle));
+      if (bar > 0) bed = mix(bed, level + 0.14 - middle * 0.9, bar);
       heights[index] = shore < 0 ? Math.min(natural, bed) : bed;
     } else if (shore > 0) {
       const bank = level + 0.25 + fromBank * 0.14;
       const width = 12 + Math.abs(natural - bank) * 1.9;
-      const shaped = mix(bank, natural, smoothstep(0, width, fromBank));
+      let shaped = mix(bank, natural, smoothstep(0, width, fromBank));
+      // Beds the river left behind long ago remain as flat steps in the valley side.
+      const terraces = 0.8 * smoothstep(8, 20, fromBank) * (1 - smoothstep(55, 88, fromBank));
+      const rise = (shaped - level) / TERRACE_STEP;
+      if (terraces > 0 && rise > 0.5) shaped += (terrace(rise) - rise) * TERRACE_STEP * terraces;
       const dam = mix(level + 0.35, natural, smoothstep(LEVEL_MARGIN, 84, fromBank));
       heights[index] = Math.max(shaped, dam);
     }

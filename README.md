@@ -5,11 +5,16 @@ person, or fly over it, and control time.
 
 This is **Phase 3, in progress**. Phase 1 made the land, sky, light, physics, controls and
 clock. Phase 2 added water, a walled town, roads, trees and a person you can become. Phase 3
-is bringing the world to life; so far the person moves more naturally on stairs, on slopes,
-in turns and when running.
+is bringing the world to life. So far the person moves more naturally on stairs, on slopes,
+in turns and when running, and the land looks more natural.
 
-- **Water:** a river, streams and a lake that reflect the sky, hills and buildings. You can
-  wade into them and swim.
+- **Land:** a valley ringed by mountains, with sharp ridges, gullies cut by rain, bands of
+  cliffs and slopes of loose stones below them. Rolling foothills lead down to a valley
+  floor with gentle rises, rocky knolls and old river terraces. Each world seed changes
+  the valley's size and shape, the height of the peaks and the layering of the rock.
+- **Water:** a river with gravel bars in its bends, a lake with bays, and streams that run
+  down the gullies into them. All of it reflects the sky, hills and buildings, and you can
+  wade in and swim.
 - **A town** of several hundred timber-framed and stone houses, streets, a market square
   with a hall and a well, street lamps that light up at dusk, and a stone bridge. Small
   farms lie along the roads outside.
@@ -91,6 +96,9 @@ All settings are in the main menu and are remembered after you close the browser
 - You cannot go inside houses; their doors are closed.
 - You cannot dive: swimmers stay at the surface.
 - Only one region (4 x 4 km) exists. Its edge cannot be crossed.
+- The ground's shape is stored every 4 metres. Seen from high above, the gravel edges of
+  the narrow streams therefore follow small steps, and here and there stones or a rock
+  step break a stream's surface.
 
 ## If something goes wrong
 

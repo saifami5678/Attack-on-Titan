@@ -53,8 +53,8 @@ export class PlanningGrid {
   }
 }
 
-/** Keeps the cheapest entry at the front; used by the route finder. */
-class PriorityQueue {
+/** Keeps the cheapest entry at the front; used by the route finder and to trace streams. */
+export class PriorityQueue {
   private readonly nodes: number[] = [];
   private readonly costs: number[] = [];
 

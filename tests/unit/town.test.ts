@@ -233,6 +233,31 @@ describe('the settled land', () => {
     expect((sampleWaterLevel(land.waterLevels, lake.x, lake.z) ?? 0) - groundAt(lake.x, lake.z)).toBeGreaterThan(2);
   });
 
+  it('has streams that run down out of the town’s way into other water', () => {
+    const { streams, town } = land.plan;
+    expect(streams.length).toBeGreaterThanOrEqual(4);
+    for (const stream of streams) {
+      expect(stream.length * 4).toBeGreaterThanOrEqual(120);
+      for (let i = 1; i < stream.length; i += 1) {
+        expect(stream[i].level).toBeLessThanOrEqual(stream[i - 1].level + 1e-6);
+        expect(Math.hypot(stream[i].x - stream[i - 1].x, stream[i].z - stream[i - 1].z)).toBeLessThan(6);
+      }
+      // The water surface is drawn between its height samples just like the ground, so the
+      // two are compared the same way. Stones and steps may break the surface here and there,
+      // but never for long.
+      let wet = 0;
+      let dryRun = 0;
+      for (const point of stream) {
+        expect(Math.hypot(point.x - town.x, point.z - town.z)).toBeGreaterThan(town.radius + 40);
+        const depth = (sampleHeight(land.waterLevels, point.x, point.z) ?? -1e3) - groundAt(point.x, point.z);
+        dryRun = depth > 0 ? 0 : dryRun + 1;
+        if (depth > 0) wet += 1;
+        expect(dryRun).toBeLessThanOrEqual(8);
+      }
+      expect(wet / stream.length).toBeGreaterThan(2 / 3);
+    }
+  });
+
   it('keeps houses, lamps and trees out of the water and off the walls', () => {
     const { townPlan, countryHouses, town } = land.plan;
     const depthAt = (x: number, z: number): number => (sampleWaterLevel(land.waterLevels, x, z) ?? -1e3) - groundAt(x, z);

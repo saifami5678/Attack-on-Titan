@@ -1,4 +1,4 @@
-import { HEIGHTMAP_SIZE, SAMPLE_SPACING } from '../TerrainGenerator';
+﻿import { HEIGHTMAP_SIZE, SAMPLE_SPACING } from '../TerrainGenerator';
 import { SHADOW_MAP_SIZE, SHADOW_STRIDE } from '../TerrainShadow';
 import { REGION_SIZE } from '../WorldCoordinates';
 import { HALL, HOUSE_TYPES, roofHeightOf, wallHeightOf } from './HouseTypes';
@@ -6,6 +6,7 @@ import { distanceToSegment, forEachSampleNear } from './PlanningGrid';
 import { ROAD_HALF_WIDTH, type Road } from './Roads';
 import { WALL, distanceToPaving, type TownPlan } from './TownPlan';
 import type { TownSite } from './TownSite';
+import { STREAM_BED } from './Streams';
 import { NO_WATER, type RiverPoint, type Waterways } from './Waterways';
 import type { CountryHouse } from './Hamlets';
 
@@ -27,6 +28,7 @@ export function buildClearance(
   water: Waterways,
   roads: readonly Road[],
   houses: readonly CountryHouse[],
+  streams: readonly (readonly RiverPoint[])[],
 ): Float32Array {
   const clearance = new Float32Array(heights.length).fill(CLEARANCE_LIMIT);
   const lower = (index: number, value: number): void => {
@@ -38,6 +40,9 @@ export function buildClearance(
   reserve(town.x, town.z, town.radius + 24);
   for (const { points } of roads) for (const { x, z } of points) reserve(x, z, ROAD_HALF_WIDTH + 0.8);
   for (const { x, z, halfWidth } of water.river as readonly RiverPoint[]) reserve(x, z, halfWidth + 0.5);
+  for (const stream of streams) {
+    for (const { x, z } of stream) reserve(x, z, STREAM_BED + 1);
+  }
   for (const { x, z, type } of houses) {
     reserve(x, z, Math.hypot(HOUSE_TYPES[type].width, HOUSE_TYPES[type].depth) / 2 + 2.5);
   }

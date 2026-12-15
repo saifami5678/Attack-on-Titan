@@ -53,7 +53,7 @@ Adding `?automation` to the address exposes `window.titanWorld` for tests.
 | `src/core` | Settings, events, fixed-step loop, inspection, and `Engine.ts`, which connects the systems |
 | `src/simulation` | Clock, sun and moon positions, the list of simulated systems |
 | `src/world` | Seeds, coordinates, land, rocks, water shapes, trees; `WorldManager.ts` owns the visible world |
-| `src/world/landscape` | The plan of the world: rivers and lake, town site, streets, houses, roads, farms, forests |
+| `src/world/landscape` | The plan of the world: river, lake and streams, town site, streets, houses, roads, farms, forests |
 | `src/world/structures` | Shapes of houses, the great wall, the hall, the bridge and street furniture, plus their solid shapes |
 | `src/rendering` | Sky, clouds, light, ground, grass, rocks, water, trees, buildings, people's skin, final picture, quality presets |
 | `src/people` | Human body and skeleton, walking, running, jumping and swimming movement, feet placement |
@@ -73,7 +73,17 @@ Adding `?automation` to the address exposes `window.titanWorld` for tests.
 - **Coordinates:** 1 unit = 1 metre, +X east, north is -Z. Yaw 0 looks north; positive
   yaw turns left. One region is 4096 m. Only region 0,0 exists so far.
 - **One ground height.** `sampleHeight` uses the same triangles as the picture and the
-  physics. Use it so that things never float or sink.
+  physics. Use it so that things never float or sink. The water surface is drawn on the
+  same triangles, so `sampleHeight(waterLevels, x, z)` gives the drawn water height.
+- **How the land is made** (`TerrainGenerator.ts`): `TerrainShape` gives the broad shape
+  (valley, foothills, ridged mountains with rock layers; `chooseCharacter` varies it per
+  seed). Rain then carves valleys on a coarse grid and gullies on the fine one, the soil is
+  smoothed, and loose stone slides down to 34° (`slideScree`). Near the region's edge the
+  result fades back to `TerrainShape`, so it meets the distant land exactly.
+- **Streams** (`Streams.ts`) are traced like running water: straight down the slope, filling
+  hollows until they spill (`flood`), round the town, into the river, the lake or an earlier
+  stream. They are narrower than the 4 m height samples, so tests judge them by the drawn
+  water, and trees keep clear of every stream point (`buildClearance`).
 - **One light.** Sun colour, ambient light, haze and exposure all come from the sky that
   `Atmosphere.ts` calculates. Do not add separate lights for the outdoors. Street lamps
   are drawn by the shaders, not as Three.js lights.

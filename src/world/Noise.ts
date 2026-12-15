@@ -99,6 +99,18 @@ export function smoothstep(edge0: number, edge1: number, value: number): number 
   return t * t * (3 - 2 * t);
 }
 
+/**
+ * Turns a smooth rise into steps one unit high: steep in the middle of each step and nearly
+ * flat at its ends, like layered rock or the terraces beside a river.
+ */
+export function terrace(value: number): number {
+  const whole = Math.floor(value);
+  const part = value - whole;
+  const lower = part * part * part;
+  const upper = (1 - part) * (1 - part) * (1 - part);
+  return whole + lower / (lower + upper);
+}
+
 export function mix(a: number, b: number, t: number): number {
   return a + (b - a) * t;
 }

@@ -1,4 +1,4 @@
-import type { TerrainFields } from '../TerrainGenerator';
+﻿import { sampleHeight, type TerrainFields } from '../TerrainGenerator';
 import { WorldSeed } from '../WorldSeed';
 import { buildForestCover, placeTrees } from './ForestPlacement';
 import { placeHamlets, type CountryHouse } from './Hamlets';
@@ -8,7 +8,8 @@ import { buildLampLight, type LampLight } from './LampLight';
 import { buildClearance, buildObstacles, buildSiteMap, buildTops } from './SiteMaps';
 import { planTown, type TownPlan } from './TownPlan';
 import { chooseTownSite, levelTownGround, type TownSite } from './TownSite';
-import { createWaterways, type Lake, type RiverPoint } from './Waterways';
+import { createStreams, fordStreams } from './Streams';
+import { NO_WATER, createWaterways, type Lake, type RiverPoint } from './Waterways';
 
 /** Everything about the settled land that is small enough to describe in a list. */
 export interface LandscapePlan {
@@ -19,6 +20,8 @@ export interface LandscapePlan {
   bridge: Bridge;
   lake: Lake;
   river: RiverPoint[];
+  /** Small streams that run down the hills into the river or the lake. */
+  streams: RiverPoint[][];
 }
 
 export interface Landscape {
@@ -55,20 +58,30 @@ export function settleLand(
 
   onProgress(0.15, 'Letting the river find its way');
   const water = createWaterways(heights, flow, grid, town, seed);
+  onProgress(0.4, 'Letting streams run down the hills');
+  const streams = createStreams(heights, flow, grid, town, water, seed);
 
   onProgress(0.5, 'Laying roads');
   const network = planRoads(heights, grid, town, water);
   carveRoads(heights, network, water.river);
+  fordStreams(heights, streams);
   const countryHouses = placeHamlets(heights, network, town, water, seed);
 
   onProgress(0.6, 'Building the town');
   const townPlan = planTown(heights, town, network.gates, seed);
 
   onProgress(0.8, 'Planting forests');
-  const clearance = buildClearance(heights, town, water, network.roads, countryHouses);
+  const clearance = buildClearance(heights, town, water, network.roads, countryHouses, streams);
   const free = (index: number): number => clearance[index];
   const cover = buildForestCover(seed, heights, free);
-  const { trees } = placeTrees(seed, heights, cover, free, townPlan.yardTrees);
+  // A tree can stand between two height samples, below the water level of the nearer one
+  // where a bank is steep, so its own spot is measured too.
+  const room = (index: number, x: number, z: number): number => {
+    const level = water.levels[index];
+    if (level === NO_WATER) return clearance[index];
+    return Math.min(clearance[index], ((sampleHeight(heights, x, z) ?? level) - level - 0.35) * 9);
+  };
+  const { trees } = placeTrees(seed, heights, cover, room, townPlan.yardTrees);
 
   onProgress(0.93, 'Planting forests');
   const siteMap = buildSiteMap(heights, water, town, townPlan, network.roads, cover);
@@ -83,6 +96,7 @@ export function settleLand(
       bridge: network.bridge,
       lake: water.lake,
       river: water.river,
+      streams,
     },
     waterLevels: water.levels,
     currents: water.currents,

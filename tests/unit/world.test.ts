@@ -66,6 +66,30 @@ describe('terrain generation', () => {
     expect(low).toBeGreaterThan(-100);
   });
 
+  it('gives each seed mountains of its own', () => {
+    const peaks = ['TITAN-001', 'TITAN-002', 'Northern Reach'].map((name) => {
+      const shape = new TerrainShape(new WorldSeed(name));
+      let peak = { x: 0, y: -Infinity, z: 0 };
+      for (let z = -1900; z <= 1900; z += 50) {
+        for (let x = -1900; x <= 1900; x += 50) {
+          const y = shape.heightAt(x, z);
+          if (y > peak.y) peak = { x, y, z };
+        }
+      }
+      return peak;
+    });
+    for (const peak of peaks) {
+      expect(peak.y).toBeGreaterThan(1000);
+      expect(peak.y).toBeLessThan(2000);
+    }
+    // The highest summits stand in different places.
+    for (let i = 0; i < peaks.length; i += 1) {
+      for (let j = i + 1; j < peaks.length; j += 1) {
+        expect(Math.hypot(peaks[i].x - peaks[j].x, peaks[i].z - peaks[j].z)).toBeGreaterThan(300);
+      }
+    }
+  });
+
   it('meets the distant land exactly at the region border', () => {
     const shape = new TerrainShape(new WorldSeed('TITAN-001'));
     for (const along of [-1800, -640, 0, 904, 2000]) {
