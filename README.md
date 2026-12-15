@@ -25,7 +25,7 @@ There are no other people or creatures yet. They are planned for Phase 3.
 1. Install **Node.js** (the program that runs the project) if you have not already:
    open <https://nodejs.org>, download the version marked **LTS**, and install it with
    the default choices.
-2. Open the folder `C:\dev\titan-world`.
+2. Open the project folder: **Makoto's sim** on your desktop (the folder this file is in).
 3. Double-click **start-titan-world.bat**.
 
 Your browser opens by itself. Creating the world takes about 20 to 40 seconds. Keep the
