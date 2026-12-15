@@ -1,10 +1,24 @@
 # TITAN WORLD
 
-A 3D world simulation that runs in your web browser. You can walk through it or fly
-over it and control time.
+A 3D world simulation that runs in your web browser. You can walk through it as a
+person, or fly over it, and control time.
 
-This is **Phase 1**: the land, sky, light, physics, controls and clock that every later
-phase builds on. There are no towns, creatures or people yet.
+This is **Phase 2**. Phase 1 made the land, sky, light, physics, controls and clock. Phase 2
+added water, a walled town, roads, trees and a person you can become:
+
+- **Water:** a river, streams and a lake that reflect the sky, hills and buildings. You can
+  wade into them and swim.
+- **A town** of several hundred timber-framed and stone houses, streets, a market square
+  with a hall and a well, street lamps that light up at dusk, and a stone bridge. Small
+  farms lie along the roads outside.
+- **A great wall** around the town, with towers, gates you can walk through and stairs up
+  to a walkway on top.
+- **Forests** of oaks and firs, with single trees in the meadows. Trunks are solid.
+- **A person:** choose a woman or a man and see them from behind (third person) or through
+  their eyes (first person). They walk at 1.5 m/s and run at about 5 m/s, like real people.
+  They climb stairs, jump, wade and swim, and their feet stay where they step.
+
+There are no other people or creatures yet. They are planned for Phase 3.
 
 ## Start it
 
@@ -14,7 +28,7 @@ phase builds on. There are no towns, creatures or people yet.
 2. Open the folder `C:\dev\titan-world`.
 3. Double-click **start-titan-world.bat**.
 
-Your browser opens by itself. Creating the world takes about 10 to 30 seconds. Keep the
+Your browser opens by itself. Creating the world takes about 20 to 40 seconds. Keep the
 black window open while you play, and close it when you want to stop.
 
 If you prefer VS Code: open the folder, choose **Terminal > New Terminal**, type
@@ -22,10 +36,11 @@ If you prefer VS Code: open the folder, choose **Terminal > New Terminal**, type
 
 ## What you should see
 
-A main menu in front of a green valley with mountains and moving clouds. Choose:
+A main menu with your person standing in front of the town wall. Choose:
 
-- **Play** to explore on foot.
-- **Observe** to fly freely and inspect the land.
+- **Play** to walk around as that person.
+- **Observe** to fly freely. Point at any spot and press **B** to become the person there:
+  in a street, on the wall, on a roof or in the lake.
 
 Click the world once so the mouse controls the view. Press **Esc** to get the mouse back.
 
@@ -33,36 +48,47 @@ Click the world once so the mouse controls the view. Press **Esc** to get the mo
 
 | Key | Action |
 |---|---|
-| W A S D | Move |
+| W A S D | Walk, or fly (Observe) |
 | Mouse | Look around |
-| Shift | Run, or fly faster |
-| Space | Jump, or rise |
+| Shift | Run, swim faster, or fly faster |
+| Space | Jump, or rise (Observe) |
+| C | Third person or first person |
+| Mouse wheel | Camera distance (Play), flight speed (Observe) |
+| B | Become the person where you point (Observe) |
+| V | Leave the body and fly, or go back to it |
 | Q / E | Go down / up (Observe) |
-| Mouse wheel | Flight speed (Observe) |
-| Left click | Inspect the land (Observe) |
+| Left click | Inspect what you point at (Observe) |
 | Right click or Z | Zoom |
 | P | Pause or resume |
 | [ and ] | Slower / faster time |
-| V | Switch between Play and Observe |
 | M | Main menu |
 | H | Hide the interface |
 | F3 | Debug panel |
 
 The bar at the bottom shows the time of day. Drag its handle to jump to dawn, noon or
-night.
+night. When you leave the body it stays where it was and waits.
 
 ## Settings
 
 All settings are in the main menu and are remembered after you close the browser.
 
+- **Player:** woman or man, third or first person.
 - **Graphics**
   - *Performance*: for tablets and laptops with built-in graphics, such as a Surface Go.
   - *Balanced*: for mid-range PCs.
   - *High Quality*: for PCs with a separate graphics card.
 - **Soften the picture slightly when needed**: lowers the resolution a little when the
   computer gets hot, and raises it again when it cools.
-- **World seed**: any word or number. Each one creates different land, and the same seed
-  always creates the same land. Try `Northern Reach` for high, snowy peaks.
+- **World seed**: any word or number. Each one creates different land and a different
+  town, and the same seed always creates the same world. Try `Northern Reach`.
+
+## What is not there yet
+
+- You cannot go inside houses; their doors are closed.
+- You cannot dive: swimmers stay at the surface.
+- In the physics, stairs are a smooth ramp, so feet sometimes touch the edge of a step
+  rather than its middle.
+- Only one region (4 x 4 km) exists. Its edge cannot be crossed.
 
 ## If something goes wrong
 
@@ -71,8 +97,9 @@ All settings are in the main menu and are remembered after you close the browser
 | "TITAN WORLD needs Node.js" | Install it from <https://nodejs.org> (LTS version), then double-click the starter again. |
 | "running scripts is disabled on this system" | Type `npm.cmd` instead of `npm`. |
 | The browser did not open | Look in the black window for an address such as `http://localhost:5173` and open it in Chrome or Edge. |
-| Movement is jerky | Choose **Performance**, close other programs and browser tabs, and plug in the charger. |
+| Movement is jerky | Choose **Performance**, close other programs and browser tabs, and plug in the charger. Thick forest and the lake shore are the slowest places. |
 | The mouse does not turn the view | Click the world once. Just after pressing Esc, browsers need about a second before they allow it again. |
+| "There is no land there" after B | Point the middle of the screen at the ground, a roof or water inside the region. |
 | "TITAN WORLD had to stop" | Click **Reload**. If it happens again, press F12, open **Console**, and copy the red text. |
 
 ## For development
@@ -80,14 +107,22 @@ All settings are in the main menu and are remembered after you close the browser
 | Command | What it does |
 |---|---|
 | `npm.cmd run start` | Starts the app and opens the browser |
-| `npm.cmd run check` | Checks the code, runs the unit tests, makes a finished build |
-| `npm.cmd run test:app` | Uses the app in an invisible Chrome window with real key presses (about 2 minutes) |
+| `npm.cmd run check` | Checks the code, runs the unit tests, makes a finished build (about 2 minutes) |
+| `npm.cmd run test:app` | Uses the app in an invisible Chrome window with real key presses (about 5 minutes) |
 | `npm.cmd run build` | Makes a finished copy in `dist` |
 
 How the code is organised is described in [CLAUDE.md](CLAUDE.md).
 
 ## Credits
 
-Ground photos are from [Poly Haven](https://polyhaven.com), public domain (CC0). See
-[SOURCES.md](public/assets/textures/ground/SOURCES.md). All landscapes are generated by
-this project's own code. The project contains no material from any film, series or game.
+All photos and the starting material for the two people are public domain (CC0):
+
+- Ground, building, bark and leaf photos from [Poly Haven](https://polyhaven.com). See
+  [ground](public/assets/textures/ground/SOURCES.md),
+  [buildings](public/assets/textures/structures/SOURCES.md) and
+  [trees](public/assets/textures/trees/SOURCES.md).
+- Body, skin, hair and clothes from the MakeHuman community. See
+  [people](public/assets/models/SOURCES.md).
+
+The landscape, town, wall, bridge, trees and all movement are made by this project's own
+code. The project contains no material from any film, series or game.

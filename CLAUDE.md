@@ -16,20 +16,21 @@ physics, IndexedDB. WebGL2 now; WebGPU may follow. Runs on Windows PCs.
 - The app must run after every phase.
 - Original content only. No copyrighted characters, places, artwork, models or music, and
   no claim of a licence, unless the owner confirms the rights were obtained. Keep the
-  code modular so licensed content could be added later.
+  code modular so licensed content could be added later. Downloaded assets must be CC0 or
+  similar, and each folder lists its sources in `SOURCES.md`.
 - Graphics should look as realistic as the target computer allows.
 
 ## Phases
 
-1. **Core engine** (done: see README)
-2. World generation
-3. Streaming
-4. Settlements
-5. Creatures
-6. Population
-7. Advanced simulation
-8. Persistence
-9. Refinement
+The owner set the order of Phases 2 and 3; the rest follows the original plan and may change.
+
+1. **Core engine** (done): land, sky, light, clock, physics, controls, menus
+2. **Water, town, walls, trees and a playable person** (done: see README)
+3. **Other people (NPCs) and Titans** (next; needs a plan and the owner's approval)
+4. Streaming of more regions
+5. Advanced simulation
+6. Persistence
+7. Refinement
 
 ## Commands
 
@@ -46,34 +47,61 @@ Adding `?automation` to the address exposes `window.titanWorld` for tests.
 
 | Folder | Responsibility |
 |---|---|
-| `src/core` | Settings, events, fixed-step loop, and `Engine.ts`, which connects the systems |
+| `src/core` | Settings, events, fixed-step loop, inspection, and `Engine.ts`, which connects the systems |
 | `src/simulation` | Clock, sun and moon positions, the list of simulated systems |
-| `src/world` | Seeds, coordinates, land, rocks; `WorldManager.ts` owns the visible world |
-| `src/rendering` | Sky, clouds, light, ground, grass, rocks, final picture, quality presets |
-| `src/physics`, `src/player` | Rapier wrapper, walking player, flying observer |
+| `src/world` | Seeds, coordinates, land, rocks, water shapes, trees; `WorldManager.ts` owns the visible world |
+| `src/world/landscape` | The plan of the world: rivers and lake, town site, streets, houses, roads, farms, forests |
+| `src/world/structures` | Shapes of houses, the great wall, the hall, the bridge and street furniture, plus their solid shapes |
+| `src/rendering` | Sky, clouds, light, ground, grass, rocks, water, trees, buildings, people's skin, final picture, quality presets |
+| `src/people` | Human body and skeleton, walking, running, jumping and swimming movement, feet placement |
+| `src/physics` | Rapier wrapper; tree trunks become solid only near the player |
+| `src/player` | The walking body, the drawn person, the follow camera, becoming the player, the flying observer |
 | `src/input`, `src/ui`, `src/storage` | Keys and mouse, menus and panels, saved settings |
 | `src/workers` | Background threads; messages are typed in `protocol.ts` |
+| `tools` | One-off scripts that turned downloaded CC0 files into the people and tree pictures |
 
 ## Design decisions worth knowing
 
 - **Simulation and drawing are separate.** The simulation advances in fixed steps of 1/60 s
-  and can pause. The observer moves on real time, so it also works while paused.
-- **The same seed must always give the same land.** Use `WorldSeed.stream(name)` for
-  randomness, never `Math.random()`.
-- **Coordinates:** 1 unit = 1 metre, north is -Z. One region is 4096 m, split into 16 x 16
-  cells. `WorldCoordinates.ts` can address many regions; only region 0,0 exists so far.
+  and can pause. The observer moves on real time, so it also works while paused. The
+  player's body is part of the simulation: it stops when paused and waits when left.
+- **The same seed must always give the same world.** Use `WorldSeed.stream(name)` or
+  `SeededRandom` for randomness, never `Math.random()`.
+- **Coordinates:** 1 unit = 1 metre, +X east, north is -Z. Yaw 0 looks north; positive
+  yaw turns left. One region is 4096 m. Only region 0,0 exists so far.
 - **One ground height.** `sampleHeight` uses the same triangles as the picture and the
   physics. Use it so that things never float or sink.
 - **One light.** Sun colour, ambient light, haze and exposure all come from the sky that
-  `Atmosphere.ts` calculates. Do not add separate lights for the outdoors.
+  `Atmosphere.ts` calculates. Do not add separate lights for the outdoors. Street lamps
+  are drawn by the shaders, not as Three.js lights.
 - **Shared shader values** are in `WorldShading.ts`. Materials change Three.js shaders with
   `replaceOnce`, which fails loudly if an update to Three.js changes the text it expects.
 - **Clouds** are painted onto a map of the sky, a few squares per frame, then faded in.
-- **Anything slow belongs in a worker.**
+- **Anything slow belongs in a worker.** The town, roads and forests are planned in the
+  world worker.
+- **People** are a skinned mesh made from MakeHuman CC0 data (`tools/build-human.mjs`).
+  Movement is calculated, not played from recordings: `Gait` decides the rhythm,
+  `Footwork` locks each foot to a spot in the world while it carries weight, `HumanPose`
+  and `PoseSolver` bend the joints to reach those spots. Body frame: X left, Y up, Z forward.
+- **Physics safeguards.** Rapier's character controller sometimes lets a body sink into large
+  flat solid shapes when landing, or stops it dead on them. `PlayerController` therefore
+  lifts the body back with a ray (`riseOutOfGround`) and retries a blocked step slightly
+  higher, but only on ground that is walkable. Tests in `tests/unit/player.test.ts` and
+  `world.test.ts` cover sinking, stumbling and climbing cliffs; run them after any change.
+- **Settings have a version** (`settingsVersion` in `Configuration.ts`). When a default
+  must change for people who already saved settings, raise it and add a step to
+  `upgradeSettings`.
 
 ## Performance
 
 The owner's computer is a Surface Go 3 (Intel UHD 615, no fan). Its graphics chip drops to
 roughly half speed or less when hot, so measure after several minutes of use, not only
-at the start. `AdaptiveResolution.ts` lowers the resolution to compensate. Turn off
-`automaticSharpness` when comparing measurements. Press F3 for live readings.
+at the start, and compare versions in the same session. `AdaptiveResolution.ts` lowers
+the resolution to compensate. Turn off `automaticSharpness` when comparing measurements.
+Press F3 for live readings.
+
+Measured on the Performance preset at full sharpness after Phase 2: flying 60 fps, walking
+in the meadows and streets 43 to 60 fps (Phase 1: 55 to 60). Graphics time on the ground
+is about 17 to 22 ms against 13 to 16 ms in Phase 1. The largest costs are the ground
+shader (about 4 ms), houses in the streets (2 to 4 ms), the lake surface (about 2.5 ms) and
+dense forest seen from inside. Look there first when making it faster.
