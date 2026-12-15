@@ -14,6 +14,19 @@ const FOOT_BELOW = 0.9;
 /** Surfaces steeper than this are the edge of something, not ground that a foot rests flat on. */
 const FLAT_ENOUGH = 0.72;
 
+/*
+ * Collision groups. Rapier stores who belongs to which group in the upper 16 bits and whom
+ * they meet in the lower 16 bits. Shapes meant only for feet, such as the steps drawn on top
+ * of a ramp, belong to FOOTING and meet only FOOTING. Feet search with membership of FOOTING
+ * and so find everything; every other search leaves FOOTING out.
+ */
+const FOOTING = 0x0002;
+const FEET_ONLY_SHAPE = (FOOTING << 16) | FOOTING;
+/** Searches for feet: they find all ground, including steps. */
+const FEET_SEARCH = (FOOTING << 16) | 0xffff;
+/** Searches for bodies, cameras and everything else: shapes meant only for feet are not there. */
+export const SOLID_SEARCH = (0x0001 << 16) | (0xffff & ~FOOTING);
+
 let initialised: Promise<void> | null = null;
 
 /** Loads the physics engine. Safe to call more than once. */
@@ -83,9 +96,10 @@ export class PhysicsManager {
 
   /** Makes walls, houses, the bridge and street furniture solid. */
   addStructures(solids: readonly Solid[]): void {
-    for (const { thing, corners } of solids) {
+    for (const { thing, corners, onlyForFeet } of solids) {
       const description = RAPIER.ColliderDesc.convexHull(corners);
       if (!description) throw new Error(`Could not build a solid shape for a ${thing}`);
+      if (onlyForFeet) description.setCollisionGroups(FEET_ONLY_SHAPE);
       this.addStatic(description.setFriction(0.8), thing);
       this.builtCount += 1;
     }
@@ -153,7 +167,7 @@ export class PhysicsManager {
     ignore?: RAPIER.Collider,
   ): RayHit | null {
     const ray = new RAPIER.Ray(origin, direction);
-    const hit = this.world.castRayAndGetNormal(ray, maxDistance, true, undefined, undefined, ignore);
+    const hit = this.world.castRayAndGetNormal(ray, maxDistance, true, undefined, SOLID_SEARCH, ignore);
     if (!hit) return null;
     return {
       point: origin.clone().addScaledVector(direction, hit.timeOfImpact),
@@ -163,16 +177,21 @@ export class PhysicsManager {
     };
   }
 
-  /** The ground that a foot would rest on at x, z, close to a given height. */
+  /**
+   * The ground at x, z, close to a given height.
+   * @param forFeet true for where a foot rests, which includes steps that only feet stand on
+   */
   groundBelow(
     x: number,
     z: number,
     near: number,
     ignore?: RAPIER.Collider,
+    forFeet = false,
   ): { height: number; normal: Vector3 } | null {
     const ray = new RAPIER.Ray({ x, y: near + FOOT_ABOVE, z }, { x: 0, y: -1, z: 0 });
     const reach = FOOT_ABOVE + FOOT_BELOW;
-    const hit = this.world.castRayAndGetNormal(ray, reach, true, undefined, undefined, ignore);
+    const groups = forFeet ? FEET_SEARCH : SOLID_SEARCH;
+    const hit = this.world.castRayAndGetNormal(ray, reach, true, undefined, groups, ignore);
     // A ray that starts inside something solid says nothing about the ground.
     if (!hit || hit.timeOfImpact <= 0) return null;
     const { x: nx, y: ny, z: nz } = hit.normal;
@@ -191,7 +210,7 @@ export class PhysicsManager {
     let ball = this.balls.get(radius);
     if (!ball) this.balls.set(radius, (ball = new RAPIER.Ball(radius)));
     const hit = this.world.castShape(
-      from, UPRIGHT, direction, ball, 0, reach, true, undefined, undefined, ignore,
+      from, UPRIGHT, direction, ball, 0, reach, true, undefined, SOLID_SEARCH, ignore,
     );
     // Stay a little away, or the next cast along the same wall would start by touching it.
     return hit ? Math.max(0, hit.time_of_impact - 0.02) : reach;
@@ -202,7 +221,7 @@ export class PhysicsManager {
     // Raised a little, because the round bottom of the body touches sloping ground early.
     const middle = { x: feet.x, y: feet.y + 1.04, z: feet.z };
     return !this.world.intersectionWithShape(
-      middle, UPRIGHT, this.personShape, undefined, undefined, ignore,
+      middle, UPRIGHT, this.personShape, undefined, SOLID_SEARCH, ignore,
     );
   }
 

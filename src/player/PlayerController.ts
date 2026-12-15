@@ -2,7 +2,7 @@ import RAPIER from '@dimforge/rapier3d-compat';
 import { Vector3 } from 'three';
 import type { Medium } from '../people/HumanMotion';
 import { SWIMMING_DEPTH } from '../people/Swimming';
-import { GRAVITY, type PhysicsManager } from '../physics/PhysicsManager';
+import { GRAVITY, SOLID_SEARCH, type PhysicsManager } from '../physics/PhysicsManager';
 import { REGION_SIZE } from '../world/WorldCoordinates';
 
 const RADIUS = 0.34;
@@ -33,6 +33,16 @@ const DEGREES = Math.PI / 180;
 
 /** The steepest ground that a person can walk up. */
 const STEEPEST_CLIMB = 48 * DEGREES;
+
+/**
+ * Share of the usual speed on ground that rises by `grade` metres per metre (negative going
+ * down). Gentle slopes cost nothing. A staircase (about 0.6) takes a little over half the
+ * flat speed, as measured on real people. Steep descents are taken carefully too.
+ */
+export function slopePace(grade: number): number {
+  if (grade > 0) return 1 / (1 + 1.4 * Math.max(0, grade - 0.06));
+  return 1 / (1 + 0.9 * Math.max(0, -grade - 0.18));
+}
 
 export interface MoveIntent {
   /** -1 left to 1 right */
@@ -70,6 +80,8 @@ export class PlayerController {
   private depth = 0;
   private sinceGround = Infinity;
   private sinceJumpPressed = Infinity;
+  /** How much the ground under the body rises per metre towards +x and +z. */
+  private readonly rise = { x: 0, z: 0 };
 
   constructor(
     private readonly physics: PhysicsManager,
@@ -144,6 +156,8 @@ export class PlayerController {
     this.depth = 0;
     this.sinceGround = Infinity;
     this.sinceJumpPressed = Infinity;
+    this.rise.x = 0;
+    this.rise.z = 0;
     this.placeBody();
   }
 
@@ -178,9 +192,15 @@ export class PlayerController {
     this.move(seconds);
   }
 
-  private topSpeed(intent: MoveIntent, settings: MovementSettings): number {
+  /** How steeply the ground under the body rises in a direction, in metres per metre. */
+  private gradeTowards(x: number, z: number): number {
+    const length = Math.hypot(x, z);
+    return length > 1e-6 ? (this.rise.x * x + this.rise.z * z) / length : 0;
+  }
+
+  private topSpeed(intent: MoveIntent, settings: MovementSettings, grade: number): number {
     if (this.isSwimming) return intent.sprint ? FAST_SWIM_SPEED : SWIM_SPEED;
-    const speed = settings.walkSpeed * (intent.sprint ? settings.sprintMultiplier : 1);
+    const speed = settings.walkSpeed * (intent.sprint ? settings.sprintMultiplier : 1) * slopePace(grade);
     // Water up to the knees slows a walk a little, up to the hips a lot, and stops any run.
     const drag = 1 / (1 + 1.1 * this.depth + 2.2 * this.depth * this.depth);
     return Math.max(Math.min(speed, 0.7), speed * drag);
@@ -202,11 +222,13 @@ export class PlayerController {
       const advance = intent.advance / length;
       const sin = Math.sin(yaw);
       const cos = Math.cos(yaw);
-      const speed = this.topSpeed(intent, settings);
+      const towardsX = strafe * cos - advance * sin;
+      const towardsZ = -strafe * sin - advance * cos;
+      const speed = this.topSpeed(intent, settings, this.gradeTowards(towardsX, towardsZ));
       // Nobody runs backwards.
       const pace = advance < 0 && !intent.facesTravel ? Math.min(speed * 0.7, 2.4) : speed;
-      targetX = (strafe * cos - advance * sin) * pace;
-      targetZ = (-strafe * sin - advance * cos) * pace;
+      targetX = towardsX * pace;
+      targetZ = towardsZ * pace;
     }
 
     // Feet grip firmly on the ground, weakly in water and barely at all in the air.
@@ -225,9 +247,10 @@ export class PlayerController {
       this.sinceGround = Infinity;
       this.onGround = false;
     } else if (this.onGround) {
-      // A light constant push keeps contact while walking downhill. A stronger one would
-      // hold people back on steep stairs.
-      this.velocity.y = -0.35;
+      // A light constant push keeps contact while walking downhill. Going uphill it would
+      // slide people back, and the slope keeps them in contact anyway.
+      const uphill = this.gradeTowards(this.velocity.x, this.velocity.z);
+      this.velocity.y = -0.35 * Math.min(1, Math.max(0, 1 - uphill / 0.15));
     } else {
       this.velocity.y = Math.max(-MAX_FALL_SPEED, this.velocity.y - GRAVITY * seconds);
       // Water breaks a fall.
@@ -249,12 +272,17 @@ export class PlayerController {
     if (rising || this.isSwimming) this.controller.disableSnapToGround();
     else this.controller.enableSnapToGround(0.35);
 
+    // The physics engine slides a body that walks into rising ground along the slope, which
+    // leaves less of the pace the steeper it is. People keep their pace, so ask for more.
+    const uphill = this.onGround ? this.gradeTowards(this.velocity.x, this.velocity.z) : 0;
+    const tilt = this.rise.x * this.rise.x + this.rise.z * this.rise.z;
+    const kept = uphill > 0 ? 1 - (uphill * uphill) / (1 + tilt) : 1;
     const desired = {
-      x: this.velocity.x * seconds,
+      x: (this.velocity.x * seconds) / kept,
       y: this.velocity.y * seconds,
-      z: this.velocity.z * seconds,
+      z: (this.velocity.z * seconds) / kept,
     };
-    this.controller.computeColliderMovement(this.collider, desired);
+    this.controller.computeColliderMovement(this.collider, desired, undefined, SOLID_SEARCH);
     let moved = this.controller.computedMovement();
     let landed = this.controller.computedGrounded() && !rising;
     // On large flat surfaces the physics engine sometimes mistakes the floor for a wall and
@@ -263,7 +291,7 @@ export class PlayerController {
     const progress = Math.hypot(moved.x, moved.z, Math.max(0, moved.y));
     if (landed && wanted > 0.001 && progress < wanted * 0.5 && this.standsOnWalkableGround()) {
       const { x, y, z } = moved;
-      this.controller.computeColliderMovement(this.collider, { x: desired.x, y: 0.003, z: desired.z });
+      this.controller.computeColliderMovement(this.collider, { x: desired.x, y: 0.003, z: desired.z }, undefined, SOLID_SEARCH);
       const again = this.controller.computedMovement();
       const helps = Math.hypot(again.x, again.z) > Math.hypot(x, z) + wanted * 0.2;
       // It must not become a way to creep up walls and cliffs.
@@ -288,6 +316,22 @@ export class PlayerController {
     }
     this.riseOutOfGround();
     this.placeBody();
+    this.measureSlope();
+  }
+
+  /** Finds how the walkable ground under the middle of the body tilts. */
+  private measureSlope(): void {
+    this.rise.x = 0;
+    this.rise.z = 0;
+    if (!this.onGround) return;
+    const { x, y, z } = this.feet;
+    this.downwards.origin = { x, y: y + CENTRE, z };
+    const hit = this.physics.world.castRayAndGetNormal(
+      this.downwards, CENTRE + 0.5, true, undefined, SOLID_SEARCH, this.collider,
+    );
+    if (!hit || hit.normal.y < Math.cos(STEEPEST_CLIMB)) return;
+    this.rise.x = -hit.normal.x / hit.normal.y;
+    this.rise.z = -hit.normal.z / hit.normal.y;
   }
 
   /** True when the surface straight below the feet is near and not too steep to walk on. */
@@ -295,7 +339,7 @@ export class PlayerController {
     const { x, y, z } = this.feet;
     this.downwards.origin = { x, y: y + CENTRE, z };
     const hit = this.physics.world.castRayAndGetNormal(
-      this.downwards, CENTRE + 0.25, true, undefined, undefined, this.collider,
+      this.downwards, CENTRE + 0.25, true, undefined, SOLID_SEARCH, this.collider,
     );
     return hit !== null && hit.normal.y > Math.cos(STEEPEST_CLIMB);
   }
@@ -309,7 +353,7 @@ export class PlayerController {
     const { x, y, z } = this.feet;
     this.downwards.origin = { x, y: y + CENTRE, z };
     const hit = this.physics.world.castRay(
-      this.downwards, CENTRE, true, undefined, undefined, this.collider,
+      this.downwards, CENTRE, true, undefined, SOLID_SEARCH, this.collider,
     );
     // Distance 0 means that the middle itself is inside something; a ray cannot help then.
     if (!hit || hit.timeOfImpact <= 0) return;

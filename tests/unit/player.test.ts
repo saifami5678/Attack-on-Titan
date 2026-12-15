@@ -1,4 +1,4 @@
-import RAPIER from '@dimforge/rapier3d-compat';
+﻿import RAPIER from '@dimforge/rapier3d-compat';
 import { Vector3 } from 'three';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { DEFAULT_SETTINGS } from '../../src/core/Configuration';
@@ -6,8 +6,9 @@ import { SWIMMING_DEPTH } from '../../src/people/Swimming';
 import { PhysicsManager, initialisePhysics } from '../../src/physics/PhysicsManager';
 import { FollowCamera } from '../../src/player/FollowCamera';
 import { findLandingSpot, type Surroundings } from '../../src/player/LandingSpot';
-import { PlayerController, type MoveIntent } from '../../src/player/PlayerController';
+import { PlayerController, slopePace, type MoveIntent } from '../../src/player/PlayerController';
 import { ViewGlide } from '../../src/player/ViewGlide';
+import type { Solid } from '../../src/world/structures/Solids';
 
 const STEP = 1 / 60;
 const STILL: MoveIntent = { strafe: 0, advance: 0, sprint: false };
@@ -73,6 +74,69 @@ describe('a person on land', () => {
     expect(player.speed).toBeLessThan(2.5);
     run(physics, player, 2, { strafe: 0, advance: -1, sprint: true, facesTravel: true }, null, 0);
     expect(player.speed).toBeGreaterThan(4.5);
+  });
+});
+
+describe('a staircase drawn on top of a ramp', () => {
+  const RISE = 0.185;
+  const TREAD = 0.251;
+  const STEPS = 60;
+  const TOP = FLOOR + STEPS * RISE;
+  const END = -STEPS * TREAD;
+  const rampAt = (z: number): number => FLOOR + (Math.max(0, -z) * RISE) / TREAD;
+
+  /** Steps going north from z = 0 that only feet touch, over a ramp through their inner corners. */
+  function createStairs(): PhysicsManager {
+    const physics = new PhysicsManager();
+    physics.addStatic(RAPIER.ColliderDesc.cuboid(500, 5, 500).setTranslation(0, FLOOR - 5, 0), 'ground');
+    const solid = (points: number[][], onlyForFeet = false): Solid => ({ thing: 'wall staircase', corners: new Float32Array(points.flat()), onlyForFeet });
+    const box = (x0: number, y0: number, z0: number, x1: number, y1: number, z1: number): number[][] =>
+      [x0, x1].flatMap((x) => [y0, y1].flatMap((y) => [z0, z1].map((z) => [x, y, z])));
+    const solids = [
+      solid([-1.2, 1.2].flatMap((x) => [[x, FLOOR, 0], [x, TOP, END], [x, FLOOR, END]])),
+      solid(box(-1.2, FLOOR, END - 10, 1.2, TOP, END)),
+    ];
+    for (let i = 0; i < STEPS; i += 1) {
+      solids.push(solid(box(-1.2, FLOOR + i * RISE - 0.3, -(i + 1) * TREAD, 1.2, FLOOR + (i + 1) * RISE, -i * TREAD), true));
+    }
+    physics.addStructures(solids);
+    physics.step(STEP);
+    return physics;
+  }
+
+  it('lets feet find the steps, while bodies, cameras and rays pass over the ramp', () => {
+    const physics = createStairs();
+    for (const i of [3, 17, 42]) {
+      const z = -(i + 0.5) * TREAD;
+      const near = rampAt(z);
+      expect(physics.groundBelow(0, z, near, undefined, true)?.height).toBeCloseTo(FLOOR + (i + 1) * RISE, 3);
+      expect(physics.groundBelow(0, z, near)?.height).toBeCloseTo(rampAt(z), 3);
+      expect(physics.castRay(new Vector3(0, TOP + 5, z), new Vector3(0, -1, 0), 100)?.point.y).toBeCloseTo(rampAt(z), 3);
+      expect(physics.hasRoom(new Vector3(0, rampAt(z) + 0.05, z))).toBe(true);
+    }
+  });
+
+  it('carries a person up and down at the pace of real people on stairs', () => {
+    const physics = createStairs();
+    const player = createPlayer(physics);
+    run(physics, player, 2.5, FORWARD, null, 0);
+    const from = player.position.clone();
+    run(physics, player, 5, FORWARD, null, 0);
+    const up = Math.abs(player.position.z - from.z) / 5;
+    expect(up).toBeGreaterThan(0.6);
+    expect(up).toBeLessThan(1);
+    // A rounded body resting on a slope of 36 degrees sits about 11 cm above it; feet reach down.
+    const above = player.position.y - rampAt(player.position.z);
+    expect(above, `height above the ramp at ${up.toFixed(2)} m/s`).toBeGreaterThan(-0.05);
+    expect(above, `height above the ramp at ${up.toFixed(2)} m/s`).toBeLessThan(0.13);
+    run(physics, player, 1, FORWARD, null, Math.PI);
+    const turned = player.position.clone();
+    run(physics, player, 2, FORWARD, null, Math.PI);
+    expect(player.position.z, 'still on the stairs').toBeLessThan(-0.5);
+    const down = Math.abs(player.position.z - turned.z) / 2;
+    expect(down, `from ${turned.z.toFixed(2)} to ${player.position.z.toFixed(2)}, top at ${END}`).toBeGreaterThan(0.8);
+    expect(down, `from ${turned.z.toFixed(2)} to ${player.position.z.toFixed(2)}, height ${(player.position.y - rampAt(player.position.z)).toFixed(2)}`).toBeLessThan(1.5);
+    expect(slopePace(0)).toBe(1);
   });
 });
 

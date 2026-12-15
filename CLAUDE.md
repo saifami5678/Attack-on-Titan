@@ -22,15 +22,18 @@ physics, IndexedDB. WebGL2 now; WebGPU may follow. Runs on Windows PCs.
 
 ## Phases
 
-The owner set the order of Phases 2 and 3; the rest follows the original plan and may change.
+The owner set the order of Phases 2 to 4; the rest follows the original plan and may change.
 
 1. **Core engine** (done): land, sky, light, clock, physics, controls, menus
 2. **Water, town, walls, trees and a playable person** (done: see README)
-3. **Other people (NPCs) and Titans** (next; needs a plan and the owner's approval)
-4. Streaming of more regions
-5. Advanced simulation
-6. Persistence
-7. Refinement
+3. **Living world** (approved, being built), in this order: natural movement on stairs, slopes
+   and when running; better terrain; sounds (wind, birds, water, footsteps) and separate calm
+   music; townspeople with a daily life; Titans; then speed work.
+   Owner's choices: a caught player fades out and wakes up safe inside the walls, with no gore;
+   Titans are original, smooth like mannequins and unclothed; music and sounds are CC0
+   recordings.
+4. **Storyline** (owner's request; needs its own plan)
+5. Streaming of more regions, advanced simulation, persistence, refinement
 
 ## Commands
 
@@ -83,10 +86,17 @@ Adding `?automation` to the address exposes `window.titanWorld` for tests.
   Movement is calculated, not played from recordings: `Gait` decides the rhythm,
   `Footwork` locks each foot to a spot in the world while it carries weight, `HumanPose`
   and `PoseSolver` bend the joints to reach those spots. Body frame: X left, Y up, Z forward.
+  Steps come quicker while a standing leg is stretched (`Footwork.strain`, reported by
+  `HumanMotion`), so that turns and braking never turn into lunges.
+- **Stairs are two things.** Bodies, cameras and rays meet a smooth ramp; feet find hidden
+  step blocks (`onlyForFeet` in `Solids.ts`, collision group `FOOTING` in
+  `PhysicsManager.ts`). Queries that are not about feet must pass `SOLID_SEARCH`.
 - **Physics safeguards.** Rapier's character controller sometimes lets a body sink into large
   flat solid shapes when landing, or stops it dead on them. `PlayerController` therefore
   lifts the body back with a ray (`riseOutOfGround`) and retries a blocked step slightly
-  higher, but only on ground that is walkable. Tests in `tests/unit/player.test.ts` and
+  higher, but only on ground that is walkable. Rapier also slides a body back along a
+  slope, so the controller measures the ground's tilt with a ray and asks for more movement
+  uphill. Tests in `tests/unit/player.test.ts` and
   `world.test.ts` cover sinking, stumbling and climbing cliffs; run them after any change.
 - **Settings have a version** (`settingsVersion` in `Configuration.ts`). When a default
   must change for people who already saved settings, raise it and add a step to

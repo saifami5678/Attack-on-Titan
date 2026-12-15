@@ -91,7 +91,7 @@ export class Embodiment {
 
   /** Solid ground below a foot. */
   private probe(x: number, z: number, near: number): GroundSpot | null {
-    return this.physics?.groundBelow(x, z, near, this.player?.bodyCollider) ?? null;
+    return this.physics?.groundBelow(x, z, near, this.player?.bodyCollider, true) ?? null;
   }
 
   /** Moves the drawn body. Runs in every mode, so that nobody freezes when left alone. */

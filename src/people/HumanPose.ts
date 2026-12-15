@@ -31,6 +31,10 @@ export interface ArmPose {
   wrist: number;
   /** 0 is a flat hand, 1 a fist. */
   fist: number;
+  /** Direction the palm should face, seen from the chest... */
+  palm: Vector3;
+  /** ...and how firmly the forearm turns to make it so, 0 to 1. */
+  palmHold: number;
 }
 
 export type Pair<T> = readonly [left: T, right: T];
@@ -73,6 +77,8 @@ export class HumanPose {
       arm.shrug = numbers(arm.shrug, target.shrug, share);
       arm.wrist = numbers(arm.wrist, target.wrist, share);
       arm.fist = numbers(arm.fist, target.fist, share);
+      arm.palm.lerp(target.palm, share).normalize();
+      arm.palmHold = numbers(arm.palmHold, target.palmHold, share);
     });
   }
 }
@@ -95,6 +101,8 @@ function createArm(side: number): ArmPose {
     shrug: 0,
     wrist: 0,
     fist: 0.3,
+    palm: new Vector3(-side, 0, -0.3).normalize(),
+    palmHold: 0,
   };
 }
 

@@ -49,19 +49,30 @@ export interface Gait {
   period: number;
   /** Share of that time during which the foot stands on the ground. */
   contact: number;
+  /** Rise of the ground in the direction of travel, metres per metre; negative going down. */
+  grade: number;
+}
+
+/**
+ * People shorten their steps on slopes and stairs, more going up than going down, and keep
+ * their speed by stepping more often. On a staircase a step is about as long as one stair.
+ */
+export function strideOnSlope(grade: number): number {
+  const steep = Math.min(1.2, Math.abs(grade));
+  return grade > 0 ? 1 / (1 + 1.2 * steep + 3 * steep * steep) : 1 / (1 + 0.8 * steep + 2.5 * steep * steep);
 }
 
 /** Below this speed the body stands and only shuffles its feet. */
 export const STANDING_SPEED = 0.2;
 
-export function gaitAt(speed: number, legLength: number): Gait {
+export function gaitAt(speed: number, legLength: number, grade = 0): Gait {
   const size = legLength / MEASURED_LEG;
   // Short legs change from a walk into a run earlier.
   const pace = speed / Math.sqrt(size);
   const run = smoothstep(1.95, 2.45, pace);
   const walkingStep = 0.3 + 0.3 * pace;
   const runningStep = 0.25 + 0.305 * pace;
-  const step = (walkingStep + (runningStep - walkingStep) * run) * size;
+  const step = (walkingStep + (runningStep - walkingStep) * run) * size * strideOnSlope(grade);
   const walkingContact = 0.665 - 0.032 * Math.min(2.2, pace);
   const runningContact = 0.44 - 0.032 * Math.min(7, pace);
   return {
@@ -70,6 +81,7 @@ export function gaitAt(speed: number, legLength: number): Gait {
     stride: step * 2,
     period: (step * 2) / Math.max(STANDING_SPEED, speed),
     contact: walkingContact + (runningContact - walkingContact) * run,
+    grade,
   };
 }
 

@@ -6,6 +6,13 @@ import { SIDES, type HumanSkeleton, type SideName } from './HumanSkeleton';
 const SPINE_SHARES = [0.1, 0.3, 0.55, 0.8, 1] as const;
 /** A knee is never locked completely. */
 const LONGEST_REACH = 0.9985;
+/** The furthest a forearm turns about itself to face the palm somewhere. */
+const FOREARM_TWIST = 100 * (Math.PI / 180);
+/**
+ * A forearm turns mostly near the wrist: shares of the turn taken by the upper half of the
+ * forearm, the lower half and the hand.
+ */
+const TWIST_SHARES = [0.3, 0.7, 1] as const;
 const UP = new Vector3(0, 1, 0);
 const FORWARD = new Vector3(0, 0, 1);
 
@@ -33,6 +40,8 @@ export class PoseSolver {
   private readonly legs: Limb[];
   private readonly arms: Limb[];
   private readonly fingers: Finger[][];
+  /** Direction each palm faces while the body stands at rest. */
+  private readonly palms: Vector3[];
   private readonly euler = new Euler();
   private readonly matrix = new Matrix4();
 
@@ -50,16 +59,23 @@ export class PoseSolver {
         lower: axes(fore, hinge, new Matrix4()).transpose(),
       };
     });
-    this.fingers = SIDES.map((side) => this.measureFingers(side));
+    this.palms = SIDES.map((side) => this.measurePalm(side));
+    this.fingers = SIDES.map((side, i) => this.measureFingers(side, this.palms[i]));
   }
 
-  private measureFingers(side: SideName): Finger[] {
+  private measurePalm(side: SideName): Vector3 {
     const { skeleton } = this;
     const hand = skeleton.rest(`${side}_hand`);
     const index = skeleton.rest(`${side}_finger21`);
     const palm = index.clone().sub(hand).cross(skeleton.rest(`${side}_finger51`).clone().sub(hand)).normalize();
     // The palm faces down and towards the body while the arms are held away.
     if (palm.dot(new Vector3(side === 'left' ? -1 : 1, -1, 0)) < 0) palm.negate();
+    return palm;
+  }
+
+  private measureFingers(side: SideName, palm: Vector3): Finger[] {
+    const { skeleton } = this;
+    const index = skeleton.rest(`${side}_finger21`);
     return [1, 2, 3, 4, 5].map((finger) => {
       const names = [1, 2, 3].map((joint) => `${side}_finger${finger}${joint}`);
       const joints = names.map((name) => skeleton.rest(name));
@@ -123,11 +139,15 @@ export class PoseSolver {
     // The shoulder blade follows a third of the way, which keeps the cloth smooth.
     this.setTurn(`${side}_shoulder`, collar.clone().slerp(upperTurn, 0.33));
     this.setTurn(`${side}_upperarm`, upperTurn);
-    this.setTurn(`${side}_forearm`, foreTurn);
-    this.setTurn(`${side}_wrist`, foreTurn);
+    const twist = this.palmTwist(index, arm, chest, foreTurn);
+    const twisted = TWIST_SHARES.map((share) =>
+      new Quaternion().setFromAxisAngle(twist.axis, twist.angle * share).multiply(foreTurn),
+    );
+    this.setTurn(`${side}_forearm`, twisted[0]);
+    this.setTurn(`${side}_wrist`, twisted[1]);
     const fingers = this.fingers[index];
     const bend = new Quaternion().setFromAxisAngle(fingers[2].hinges[0], arm.wrist);
-    const hand = this.setTurn(`${side}_hand`, foreTurn.clone().multiply(bend));
+    const hand = this.setTurn(`${side}_hand`, twisted[2].clone().multiply(bend));
     for (const { bones, hinges, isThumb } of fingers) {
       let turn = hand;
       bones.forEach((bone, joint) => {
@@ -137,6 +157,22 @@ export class PoseSolver {
         turn = this.skeleton.turns[bone].copy(turn).multiply(bend);
       });
     }
+  }
+
+  /**
+   * How far the forearm must turn about itself so that the palm faces where the pose asks.
+   * Without it, the palm would face wherever the bend of the elbow happens to leave it.
+   */
+  private palmTwist(index: number, arm: ArmPose, chest: Quaternion, foreTurn: Quaternion): { axis: Vector3; angle: number } {
+    const axis = arm.fore.clone().normalize().applyQuaternion(chest);
+    if (arm.palmHold <= 0.001) return { axis, angle: 0 };
+    const now = this.palms[index].clone().applyQuaternion(foreTurn);
+    const wanted = arm.palm.clone().applyQuaternion(chest);
+    now.addScaledVector(axis, -now.dot(axis));
+    wanted.addScaledVector(axis, -wanted.dot(axis));
+    if (now.lengthSq() < 1e-6 || wanted.lengthSq() < 1e-6) return { axis, angle: 0 };
+    const angle = Math.atan2(axis.dot(now.clone().cross(wanted)), now.dot(wanted));
+    return { axis, angle: Math.max(-FOREARM_TWIST, Math.min(FOREARM_TWIST, angle)) * arm.palmHold };
   }
 
   private turnLeg(side: SideName, index: number, leg: LegPose, pose: HumanPose, pelvis: Quaternion): void {

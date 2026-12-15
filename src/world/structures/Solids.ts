@@ -22,6 +22,11 @@ export interface Solid {
   thing: BuiltThing;
   /** x, y, z per corner. */
   corners: Float32Array;
+  /**
+   * Only feet stand on it; bodies, cameras and rays pass through. Used for steps that are
+   * drawn on top of a smooth ramp, so that a body glides up while each foot finds a step.
+   */
+  onlyForFeet?: boolean;
 }
 
 export type Corner = readonly [number, number, number];

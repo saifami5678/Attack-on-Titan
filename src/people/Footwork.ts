@@ -1,4 +1,4 @@
-import { Vector3 } from 'three';
+﻿import { Vector3 } from 'three';
 import { AHEAD, DEGREES, STANDING_SPEED, stanceAngle, swingAngle, swingLift, swingTravel, type Gait } from './Gait';
 import type { HumanSkeleton } from './HumanSkeleton';
 
@@ -28,6 +28,8 @@ export interface Foot {
   readonly liftedFrom: Vector3;
   liftedPitch: number;
   liftedYaw: number;
+  /** Metres by which the next spot was moved forwards (or back) to rest wholly on one step. */
+  nudge: number;
 }
 
 export interface Walker {
@@ -39,6 +41,27 @@ export interface Walker {
 }
 
 const HEEL_DISTANCE = 0.065;
+/**
+ * The part of a sole that must rest on one level, from the point below the ankle backwards
+ * and forwards. Steps are often shorter than a foot. Going up, people let the heel hang over
+ * the edge of the step but keep their toes off the next one; going down, the toes hang over.
+ */
+const SOLE_ON_LEVEL = { back: 0.08, front: 0.19 } as const;
+const SOLE_GOING_UP = { back: 0.03, front: 0.19 } as const;
+const SOLE_GOING_DOWN = { back: 0.08, front: 0.12 } as const;
+/** Ground that rises or falls more steeply than this counts as going up or down. */
+const CLIMBING = 0.15;
+/**
+ * A sole hangs over an edge when the ground under its back half and under its front half
+ * slope differently by more than this (rise per metre). A smooth hillside slopes the same
+ * under both halves; a step or kerb does not.
+ */
+const KINK = 0.35;
+/**
+ * Ways to move a foot that would stand on an edge, nearest first, forwards preferred. Fine
+ * enough to find the few centimetres that suit a foot on a step shorter than itself.
+ */
+const NUDGES: readonly number[] = Array.from({ length: 16 }, (_, i) => (i % 2 === 0 ? 1 : -1) * 0.025 * (Math.floor(i / 2) + 1));
 /** Seconds for a small step that only corrects the stance. */
 const SHUFFLE_SECONDS = 0.34;
 /** A standing body corrects its feet once they are this far from where they belong. */
@@ -49,6 +72,8 @@ const TOES_OUT = 6 * DEGREES;
 const STANDING_WIDTH = 0.105;
 /** A planted foot turns on its ball rather than let the leg twist further than this. */
 const LEG_TWIST = 38 * DEGREES;
+/** Metres by which the hips sink between steps in an even stride, before the steps hurry. */
+const HIPS_SINK = 0.03;
 
 const turned = (angle: number): number => Math.atan2(Math.sin(angle), Math.cos(angle));
 
@@ -62,6 +87,11 @@ export class Footwork {
   /** Position within a stride, 0 to 1. The left foot touches down at 0, the right one at 0.5. */
   phase = 0;
   moving = false;
+  /**
+   * How far the standing legs hold the hips below their usual height, in metres. Whoever
+   * places the hips reports it here. A stretched leg makes the next step come sooner.
+   */
+  strain = 0;
   private readonly ankleHeight: number;
   private readonly ballDistance: number;
   private sinceShuffle = 0;
@@ -85,6 +115,7 @@ export class Footwork {
       liftedFrom: new Vector3(),
       liftedPitch: 0,
       liftedYaw: 0,
+      nudge: 0,
     });
     this.feet = [create(), create()];
   }
@@ -123,12 +154,21 @@ export class Footwork {
     if (moving && !this.moving) this.startWalking(walker, gait);
     this.moving = moving;
     this.sinceShuffle += seconds;
-    if (moving) this.phase = (this.phase + seconds / gait.period) % 1;
+    if (moving) this.phase = (this.phase + (seconds / gait.period) * this.hurry()) % 1;
 
     this.feet.forEach((foot, side) => {
       if (moving) this.stride(foot, side, walker, gait, probe);
       else this.stand(foot, side, seconds, walker, gait, probe);
     });
+  }
+
+  /**
+   * How much quicker than usual the steps come. An even stride sinks the hips a little with
+   * every step; when slowing down or turning, a foot left further behind would sink them
+   * much more, and people take a quick step instead.
+   */
+  private hurry(): number {
+    return 1 + Math.min(2.5, Math.max(0, (this.strain - HIPS_SINK) / HIPS_SINK));
   }
 
   /** The foot that trails behind takes the first step. */
@@ -221,17 +261,50 @@ export class Footwork {
     probe: GroundProbe,
   ): void {
     const outward = side === 0 ? 1 : -1;
-    // The faster people go, the closer their steps are to a single line.
-    const width = gait ? 0.052 - 0.02 * gait.run : STANDING_WIDTH;
+    // The faster people go, the closer their steps are to a single line, but the feet of a
+    // runner still land a hand's width apart and the legs never cross.
+    const width = gait ? 0.058 - 0.014 * gait.run : STANDING_WIDTH;
     const reach = gait ? (gait.stride * gait.contact * AHEAD) / gait.speed : 0;
-    const x = position.x - Math.cos(yaw) * outward * width + velocity.x * (remaining + reach);
-    const z = position.z + Math.sin(yaw) * outward * width + velocity.z * (remaining + reach);
+    let x = position.x - Math.cos(yaw) * outward * width + velocity.x * (remaining + reach);
+    let z = position.z + Math.sin(yaw) * outward * width + velocity.z * (remaining + reach);
+    // Once a swinging foot is well on its way, it no longer changes which step it aims for.
+    if (foot.planted || foot.progress < 0.55) foot.nudge = this.wholeStep(x, z, yaw, position.y, gait?.grade ?? 0, probe);
+    x -= Math.sin(yaw) * foot.nudge;
+    z -= Math.cos(yaw) * foot.nudge;
     const ground = probe(x, z, position.y);
     // Past the edge of a wall there is nothing to step on, so aim level with the body.
     const reachable = ground !== null && Math.abs(ground.height - position.y) < 0.75;
     foot.spot.set(x, reachable ? ground.height : position.y, z);
     foot.normal.copy(reachable ? ground.normal : new Vector3(0, 1, 0));
     foot.yaw = yaw + outward * (gait ? TOES_OUT * (1 - gait.run * 0.6) : TOES_OUT * 1.6);
+  }
+
+  /**
+   * On stairs and kerbs, how far to move a foot along the way it points so that the part of
+   * the sole that carries the weight rests on one level instead of on an edge. Zero on
+   * ordinary ground.
+   */
+  private wholeStep(x: number, z: number, yaw: number, near: number, grade: number, probe: GroundProbe): number {
+    const forwardX = -Math.sin(yaw);
+    const forwardZ = -Math.cos(yaw);
+    const heightAt = (along: number): number | null =>
+      probe(x + forwardX * along, z + forwardZ * along, near)?.height ?? null;
+    const fits = (sole: { back: number; front: number }, shift: number): boolean => {
+      const back = heightAt(shift - sole.back);
+      const middle = heightAt(shift);
+      const front = heightAt(shift + sole.front);
+      if (back === null || middle === null || front === null) return false;
+      return Math.abs((front - middle) / sole.front - (middle - back) / sole.back) < KINK;
+    };
+    if (fits(SOLE_ON_LEVEL, 0)) return 0;
+    // At the foot or top of a flight, the body has not felt the slope yet: try both ways.
+    const soles = grade > CLIMBING ? [SOLE_GOING_UP] : grade < -CLIMBING ? [SOLE_GOING_DOWN] : [SOLE_GOING_UP, SOLE_GOING_DOWN];
+    for (const sole of soles) {
+      if (fits(sole, 0)) return 0;
+      const shift = NUDGES.find((nudge) => fits(sole, nudge));
+      if (shift !== undefined) return shift;
+    }
+    return 0;
   }
 
   /** Places the ankle of a standing foot, which rolls over its heel and then over its ball. */

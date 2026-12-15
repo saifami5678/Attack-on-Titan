@@ -3,8 +3,10 @@
 A 3D world simulation that runs in your web browser. You can walk through it as a
 person, or fly over it, and control time.
 
-This is **Phase 2**. Phase 1 made the land, sky, light, physics, controls and clock. Phase 2
-added water, a walled town, roads, trees and a person you can become:
+This is **Phase 3, in progress**. Phase 1 made the land, sky, light, physics, controls and
+clock. Phase 2 added water, a walled town, roads, trees and a person you can become. Phase 3
+is bringing the world to life; so far the person moves more naturally on stairs, on slopes,
+in turns and when running.
 
 - **Water:** a river, streams and a lake that reflect the sky, hills and buildings. You can
   wade into them and swim.
@@ -16,7 +18,9 @@ added water, a walled town, roads, trees and a person you can become:
 - **Forests** of oaks and firs, with single trees in the meadows. Trunks are solid.
 - **A person:** choose a woman or a man and see them from behind (third person) or through
   their eyes (first person). They walk at 1.5 m/s and run at about 5 m/s, like real people.
-  They climb stairs, jump, wade and swim, and their feet stay where they step.
+  They climb stairs, jump, wade and swim, and their feet stay where they step. On stairs
+  each foot lands on a step, not on its edge. Uphill they lean forwards, take shorter steps
+  and slow down; in sharp turns and when they stop running they take quick short steps.
 
 There are no other people or creatures yet. They are planned for Phase 3.
 
@@ -86,8 +90,6 @@ All settings are in the main menu and are remembered after you close the browser
 
 - You cannot go inside houses; their doors are closed.
 - You cannot dive: swimmers stay at the surface.
-- In the physics, stairs are a smooth ramp, so feet sometimes touch the edge of a step
-  rather than its middle.
 - Only one region (4 x 4 km) exists. Its edge cannot be crossed.
 
 ## If something goes wrong

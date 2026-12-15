@@ -98,12 +98,22 @@ export function sectionSolids(section: WallSection): Solid[] {
   }
 
   if (stairs) {
-    const { landingFrom, landingTo, landingTop, footX, footY } = stairs;
+    const { landingFrom, landingTo, landingTop, footX, footY, steps } = stairs;
     const thing = 'wall staircase';
     const outer = -STAIR_OUTER;
     const back = -WALL.thickness / 2 + 0.3;
-    // People walk on a smooth ramp; the steps are only drawn. It starts below the street,
-    // so that no edge is left to trip over where the paving is uneven.
+    // Bodies walk on a smooth ramp through the inner corners of the steps, which never trips
+    // anyone. Feet stand on the steps themselves, which only feet can touch.
+    const run = (landingTo - footX) / steps;
+    const rise = (landingTop - footY) / steps;
+    for (let i = 0; i < steps; i += 1) {
+      const x = footX + i * run;
+      const top = footY + (i + 1) * rise;
+      const step = boxSolid(thing, matrix, [x, top - rise - 0.3, outer + STAIR_RAIL], [x + run, top, back]);
+      solids.push({ ...step, onlyForFeet: true });
+    }
+    // The ramp starts below the street, so that no edge is left to trip over where the
+    // paving is uneven.
     const buried = 1.4;
     const startX = footX - buried;
     const startY = footY - (buried * (landingTop - footY)) / (landingTo - footX);

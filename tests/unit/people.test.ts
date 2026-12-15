@@ -1,4 +1,4 @@
-// @ts-expect-error The app itself runs in a browser, so the types of Node.js are not installed.
+﻿// @ts-expect-error The app itself runs in a browser, so the types of Node.js are not installed.
 import { readFileSync } from 'node:fs';
 import { Vector3 } from 'three';
 import { beforeAll, describe, expect, it } from 'vitest';
@@ -51,6 +51,56 @@ const hillside: GroundProbe = (x, z) => ({
   height: 20 + z * -0.08 + Math.sin(x * 0.7) * 0.05,
   normal: new Vector3(0, 1, 0.08).normalize(),
 });
+
+/** Steps like those of the great wall's staircases, going north (towards -z) from z = 0. */
+const RISE = 0.185;
+const TREAD = 0.251;
+const treadAt = (z: number): number => 20 + Math.ceil(Math.max(0, -z) / TREAD - 1e-9) * RISE;
+/** Feet find the steps; the body itself glides on a ramp through their inner corners. */
+const staircase = {
+  probe: ((_x, z) => ({ height: treadAt(z), normal: new Vector3(0, 1, 0) })) as GroundProbe,
+  body: (z: number): number => 20 + (Math.max(0, -z) * RISE) / TREAD,
+};
+const slopeOf = (grade: number): typeof staircase => ({
+  probe: (_x, z) => ({ height: 20 - z * grade, normal: new Vector3(0, 1, grade).normalize() }),
+  body: (z) => 20 - z * grade,
+});
+
+/**
+ * Lets somebody walk along z at a steady speed over some ground and reports every frame
+ * after the first moments. Negative speeds go north.
+ */
+function walkOn(
+  character: Character,
+  ground: typeof staircase,
+  speed: number,
+  startZ: number,
+  seconds: number,
+  watch: (motion: HumanMotion, input: MotionInput) => void,
+): HumanMotion {
+  const skeleton = skeletons.get(character);
+  if (!skeleton) throw new Error(`No skeleton for ${character}`);
+  const motion = new HumanMotion(skeleton);
+  const facing = speed < 0 ? 0 : Math.PI;
+  const input: MotionInput = {
+    position: new Vector3(0, ground.body(startZ), startZ),
+    velocity: new Vector3(),
+    medium: 'ground',
+    facing,
+    lookYaw: facing,
+    lookPitch: 0,
+    waterDepth: 0,
+  };
+  motion.reset(input, ground.probe);
+  for (let t = 0; t < seconds; t += STEP) {
+    input.velocity.z += (speed - input.velocity.z) * (1 - Math.exp(-8 * STEP));
+    input.position.z += input.velocity.z * STEP;
+    input.position.y = ground.body(input.position.z);
+    motion.update(STEP, input, ground.probe);
+    if (t > 1.5) watch(motion, input);
+  }
+  return motion;
+}
 
 /** Lets somebody move north for a while and reports every frame. */
 function move(
@@ -187,6 +237,41 @@ describe('walking and running', () => {
     }
   });
 
+  it("keeps a runner's feet apart, so that the legs never cross", () => {
+    for (const character of CHARACTERS) {
+      let closest = Infinity;
+      walkOn(character, slopeOf(0), -5.1, 0, 6, (motion) => {
+        motion.footwork.feet.forEach((foot, side) => {
+          // Facing north, the body's left lies towards -x.
+          if (foot.planted) closest = Math.min(closest, (side === 0 ? -1 : 1) * foot.spot.x);
+        });
+      });
+      expect(closest, character).toBeGreaterThan(0.025);
+    }
+  });
+
+  it('turns the palms towards the thighs while walking', () => {
+    for (const character of CHARACTERS) {
+      const sides = ['left', 'right'] as const;
+      const facing: number[] = [];
+      walkOn(character, slopeOf(0), -1.5, 0, 5, (motion) => {
+        const { skeleton } = motion;
+        sides.forEach((side, i) => {
+          const hand = skeleton.rest(`${side}_hand`);
+          const palm = skeleton.rest(`${side}_finger21`).clone().sub(hand)
+            .cross(skeleton.rest(`${side}_finger51`).clone().sub(hand)).normalize();
+          if (palm.dot(new Vector3(i === 0 ? -1 : 1, -1, 0)) < 0) palm.negate();
+          palm.applyQuaternion(skeleton.turns[skeleton.number(`${side}_hand`)]);
+          // Towards the middle of the body: -x for the left hand, +x for the right one.
+          facing.push(palm.x * (i === 0 ? -1 : 1));
+        });
+      });
+      const average = facing.reduce((sum, value) => sum + value, 0) / facing.length;
+      expect(average, character).toBeGreaterThan(0.6);
+      expect(Math.min(...facing), character).toBeGreaterThan(0.2);
+    }
+  });
+
   it('turns the body towards the way it goes', () => {
     const motion = move('woman', 0, 3, () => {});
     const input: MotionInput = {
@@ -203,5 +288,115 @@ describe('walking and running', () => {
       motion.update(STEP, input, hillside);
     }
     expect(motion.yaw).toBeCloseTo(-Math.PI / 2, 1);
+  });
+});
+
+describe('stairs and hills', () => {
+  it('puts the part of each foot that carries the weight on one step, going up and down', () => {
+    for (const character of CHARACTERS) {
+      for (const [speed, startZ, label] of [[-0.8, 1, 'up'], [0.8, -14, 'down']] as const) {
+        let worstHeight = 0;
+        let onEdge = 0;
+        let planted = 0;
+        walkOn(character, staircase, speed, startZ, 12, (motion) => {
+          for (const foot of motion.footwork.feet) {
+            if (!foot.planted || foot.spot.z > -0.1) continue;
+            planted += 1;
+            worstHeight = Math.max(worstHeight, Math.abs(foot.spot.y - treadAt(foot.spot.z)));
+            const forward = -Math.cos(foot.yaw);
+            const [back, front] = speed < 0 ? [0.03, 0.19] : [0.08, 0.12];
+            if (treadAt(foot.spot.z - forward * back) !== treadAt(foot.spot.z + forward * front)) onEdge += 1;
+          }
+        });
+        expect(planted, `${character} ${label}`).toBeGreaterThan(100);
+        expect(worstHeight, `${character} ${label}`).toBeLessThan(0.005);
+        expect(onEdge / planted, `${character} ${label}`).toBeLessThan(0.03);
+      }
+    }
+  });
+
+  it('takes shorter steps uphill, and leans into the hill', () => {
+    const measure = (grade: number): { stride: number; lean: number } => {
+      let steps = 0;
+      let lean = 0;
+      let frames = 0;
+      const down = [true, true];
+      const travelled = { from: NaN, to: NaN };
+      walkOn('man', slopeOf(grade), -1.2, 0, 8, (motion, input) => {
+        if (Number.isNaN(travelled.from)) travelled.from = input.position.z;
+        travelled.to = input.position.z;
+        motion.footwork.feet.forEach((foot, side) => {
+          if (foot.planted && !down[side]) steps += 1;
+          down[side] = foot.planted;
+        });
+        lean += motion.eyes(new Vector3()).z;
+        frames += 1;
+      });
+      return { stride: Math.abs(travelled.to - travelled.from) / steps, lean: lean / frames };
+    };
+    const flat = measure(0);
+    const hill = measure(0.3);
+    expect(flat.stride).toBeGreaterThan(0.6);
+    expect(hill.stride).toBeLessThan(flat.stride * 0.8);
+    expect(hill.lean).toBeGreaterThan(flat.lean + 0.04);
+  });
+});
+
+describe('changes of movement', () => {
+  const flat: GroundProbe = () => ({ height: 20, normal: new Vector3(0, 1, 0) });
+
+  /**
+   * Height of the eyes above the feet in every frame of a change of movement, as the player's
+   * body would make it: the speed eases towards what the keys ask for, and the body faces
+   * where it goes. The change happens after 3 seconds.
+   */
+  const eyeHeights = (character: Character, before: number, after: number, turn: number): { steady: number[]; changing: number[] } => {
+    const skeleton = skeletons.get(character);
+    if (!skeleton) throw new Error(`No skeleton for ${character}`);
+    const motion = new HumanMotion(skeleton);
+    const input: MotionInput = {
+      position: new Vector3(0, 20, 0),
+      velocity: new Vector3(),
+      medium: 'ground',
+      facing: 0,
+      lookYaw: 0,
+      lookPitch: 0,
+      waterDepth: 0,
+    };
+    motion.reset(input, flat);
+    const heights = { steady: [] as number[], changing: [] as number[] };
+    for (let t = 0; t < 5; t += STEP) {
+      const changed = t > 3;
+      const speed = changed ? after : before;
+      const heading = changed ? turn : 0;
+      const ease = 1 - Math.exp(-8 * STEP);
+      input.velocity.x += (-Math.sin(heading) * speed - input.velocity.x) * ease;
+      input.velocity.z += (-Math.cos(heading) * speed - input.velocity.z) * ease;
+      input.position.addScaledVector(input.velocity, STEP);
+      if (Math.hypot(input.velocity.x, input.velocity.z) > 0.15) {
+        input.facing = Math.atan2(-input.velocity.x, -input.velocity.z);
+        input.lookYaw = input.facing;
+      }
+      motion.update(STEP, input, flat);
+      if (t > 1.5) (changed ? heights.changing : heights.steady).push(motion.eyes(new Vector3()).y);
+    }
+    return heights;
+  };
+
+  it('turns and slows down with quick steps, instead of sinking into a lunge', () => {
+    for (const character of CHARACTERS) {
+      const walking = Math.min(...eyeHeights(character, 1.5, 1.5, 0).steady);
+      // Braking hard from a run also leans the body back a little, which lowers the eyes.
+      for (const [label, before, after, turn, limit] of [
+        ['a quarter turn', 1.5, 1.5, Math.PI / 2, 0.08],
+        ['turning back', 1.5, 1.5, Math.PI, 0.08],
+        ['a run slowing to a walk', 5.25, 1.5, 0, 0.18],
+      ] as const) {
+        // Runners carry their eyes lower than walkers; neither should sink much further.
+        const { steady, changing } = eyeHeights(character, before, after, turn);
+        const sinking = Math.min(walking, ...steady) - Math.min(...changing);
+        expect(sinking, `${character}, ${label}`).toBeLessThan(limit);
+      }
+    }
   });
 });
