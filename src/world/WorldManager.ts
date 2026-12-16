@@ -396,9 +396,18 @@ export class WorldManager implements SimulationSystem {
 
   /** 0 in daylight, 1 in deep night. */
   get nightAmount(): number {
-    const height = this.uniforms.uSunDirection.value.y;
-    const t = Math.min(1, Math.max(0, (-height - 0.05) / 0.2));
+    const t = Math.min(1, Math.max(0, (-this.sunHeight - 0.05) / 0.2));
     return t * t * (3 - 2 * t);
+  }
+
+  /** Height of the sun above the horizon: 1 straight overhead, negative below the horizon. */
+  get sunHeight(): number {
+    return this.uniforms.uSunDirection.value.y;
+  }
+
+  /** How densely trees cover a spot: 0 in the open, 1 in thick forest. */
+  canopyAt(x: number, z: number): number {
+    return this.siteAt(x, z).canopy;
   }
 
   heightAt(x: number, z: number): number | null {

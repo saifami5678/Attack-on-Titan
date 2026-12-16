@@ -23,6 +23,12 @@ export interface Look {
   pitch: number;
 }
 
+/** What the body makes heard. */
+export interface BodySounds {
+  footfall(spot: Vector3, speed: number, waterDepth: number): void;
+  splash(x: number, y: number, z: number, strength: number): void;
+}
+
 export interface ViewSettings {
   view: View;
   /** Metres behind the body. */
@@ -42,7 +48,10 @@ export class Embodiment {
   private player: PlayerController | null = null;
   private readonly camera = new FollowCamera();
 
-  constructor(private readonly world: WorldManager) {}
+  constructor(
+    private readonly world: WorldManager,
+    private readonly sounds: BodySounds,
+  ) {}
 
   /** Loads a person and lets them take the place of the current one. */
   async dress(character: Character, preset: QualityPreset): Promise<void> {
@@ -50,6 +59,8 @@ export class Embodiment {
     const next = await PlayerAvatar.load(character, this.world.uniforms, preset, {
       probe: (x, z, near) => this.probe(x, z, near),
       disturbWater: (x, z, strength) => this.world.disturbWater(x, z, strength),
+      footfall: (spot, speed, waterDepth) => this.sounds.footfall(spot, speed, waterDepth),
+      splash: (x, y, z, strength) => this.sounds.splash(x, y, z, strength),
     });
     const { avatar: old } = this;
     if (old) {

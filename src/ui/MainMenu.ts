@@ -40,6 +40,7 @@ export class MainMenu {
         this.createPlayer(),
         this.createQuality(),
         this.createSeed(),
+        this.createSound(),
         this.createOptions(),
         this.createControls(),
       ),
@@ -154,6 +155,41 @@ export class MainMenu {
       element('h2', '', 'World seed'),
       element('div', 'seed-row', input, button('Create world', 'plain-button', create)),
       element('p', 'menu-note', 'Any word or number. The same seed always creates the same land.'),
+    );
+  }
+
+  private createSound(): HTMLElement {
+    const { settings } = this.configuration;
+    const update = this.configuration.update.bind(this.configuration);
+    const percent = (value: number): string => `${Math.round(value * 100)}%`;
+    const world = slider({
+      label: 'Sounds of the world',
+      ...SETTING_RANGES.soundVolume,
+      step: 0.05,
+      value: settings.soundVolume,
+      format: percent,
+      onInput: (soundVolume) => update({ soundVolume }),
+    });
+    world.root.dataset.setting = 'soundVolume';
+    const music = slider({
+      label: 'Music',
+      ...SETTING_RANGES.musicVolume,
+      step: 0.05,
+      value: settings.musicVolume,
+      format: percent,
+      onInput: (musicVolume) => update({ musicVolume }),
+    });
+    music.root.dataset.setting = 'musicVolume';
+    const musicOn = checkbox('Play calm music now and then', settings.musicOn, (on) => update({ musicOn: on }));
+    musicOn.dataset.setting = 'musicOn';
+    return element(
+      'section',
+      'menu-section',
+      element('h2', '', 'Sound'),
+      world.root,
+      music.root,
+      musicOn,
+      element('p', 'menu-note', 'Sound starts with your first click or key press.'),
     );
   }
 

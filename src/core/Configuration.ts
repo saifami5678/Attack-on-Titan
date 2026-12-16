@@ -47,6 +47,11 @@ export interface GameSettings {
   /** Real minutes for one simulated day when timeScale is 1. */
   dayLengthMinutes: number;
   showDebugPanel: boolean;
+  /** Loudness of the world's sounds: wind, animals, water and footsteps. 0 to 1. */
+  soundVolume: number;
+  /** Loudness of the music. 0 to 1. */
+  musicVolume: number;
+  musicOn: boolean;
 }
 
 export const DEFAULT_SETTINGS: Readonly<GameSettings> = Object.freeze({
@@ -70,6 +75,9 @@ export const DEFAULT_SETTINGS: Readonly<GameSettings> = Object.freeze({
   timeScale: 1,
   dayLengthMinutes: 24,
   showDebugPanel: false,
+  soundVolume: 0.8,
+  musicVolume: 0.55,
+  musicOn: true,
 });
 
 export interface NumericRange {
@@ -88,6 +96,8 @@ export const SETTING_RANGES = {
   observerSpeed: { min: 2, max: 600 },
   timeScale: { min: 0.25, max: 240 },
   dayLengthMinutes: { min: 2, max: 240 },
+  soundVolume: { min: 0, max: 1 },
+  musicVolume: { min: 0, max: 1 },
 } as const satisfies Partial<Record<keyof GameSettings, NumericRange>>;
 
 export const MAX_SEED_LENGTH = 32;
@@ -157,6 +167,9 @@ export function sanitizeSettings(input: unknown): GameSettings {
     timeScale: readNumber(raw.timeScale, d.timeScale, r.timeScale),
     dayLengthMinutes: readNumber(raw.dayLengthMinutes, d.dayLengthMinutes, r.dayLengthMinutes),
     showDebugPanel: readBoolean(raw.showDebugPanel, d.showDebugPanel),
+    soundVolume: readNumber(raw.soundVolume, d.soundVolume, r.soundVolume),
+    musicVolume: readNumber(raw.musicVolume, d.musicVolume, r.musicVolume),
+    musicOn: readBoolean(raw.musicOn, d.musicOn),
   };
 }
 

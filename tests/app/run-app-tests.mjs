@@ -38,6 +38,9 @@ const wait = (milliseconds) => page.waitForTimeout(milliseconds);
 const elapsed = () => page.evaluate(() => window.titanWorld.engine.clock.elapsedSeconds);
 const setHour = (hour) =>
   page.evaluate((h) => window.titanWorld.engine.clock.setHourOfDay(h), hour);
+const sound = () => page.evaluate(() => structuredClone(window.titanWorld.engine.sound.status));
+/** How loud the app's sound output is right now (root mean square, 0 to 1). */
+const loudness = () => page.evaluate(() => window.titanWorld.engine.sound.outputLevel());
 
 /** Puts the observer somewhere and points the view at something, in world metres. */
 const fly = (from, to) =>
@@ -109,6 +112,11 @@ await check('opens on the main menu with the world behind it', async () => {
   expect(mode === 'menu', `mode is ${mode}`);
   expect(render.triangles > 10_000, `only ${render.triangles} triangles drawn`);
   await page.screenshot({ path: join(OUTPUT, 'menu.png') });
+});
+
+await check('sound waits for the first click, as browsers require', async () => {
+  const { state } = await sound();
+  expect(state === 'waiting for a click', `sound is ${state}`);
 });
 
 await check('the menu lets you choose who you are', async () => {
@@ -298,6 +306,85 @@ await check('the time-of-day slider moves the sun', async () => {
   return `clicked to ${hour.toFixed(1)} h`;
 });
 
+console.log('\nSound');
+await check('sound started with the first click and every recording loaded', async () => {
+  await page.waitForFunction(
+    () => {
+      const { loaded, expected, failed } = window.titanWorld.engine.sound.status;
+      return expected > 0 && (loaded === expected || failed.length > 0);
+    },
+    null,
+    { timeout: 30_000 },
+  );
+  const { state, loaded, expected, failed } = await sound();
+  expect(state === 'running', `sound is ${state}`);
+  expect(failed.length === 0, `could not load: ${failed.join(', ')}`);
+  return `${loaded} of ${expected} recordings`;
+});
+
+await check('walking and running are heard, with steps that match the ground', async () => {
+  const before = await sound();
+  let level = 0;
+  await page.keyboard.down('KeyW');
+  for (let i = 0; i < 8; i += 1) {
+    await wait(250);
+    level = Math.max(level, await loudness());
+  }
+  await page.keyboard.up('KeyW');
+  const after = await sound();
+  const kind = await page.evaluate(() => {
+    const { status, world } = window.titanWorld.engine;
+    return world.describeGround(status.body.x, status.body.z).kind;
+  });
+  expect(after.footsteps - before.footsteps >= 2, `only ${after.footsteps - before.footsteps} footsteps in 2 s`);
+  expect(['grass', 'stone', 'dirt', 'snow', 'gravel', 'water'].includes(after.lastStep), `last step: ${after.lastStep}`);
+  expect(level > 0.002, `the output is silent (${level})`);
+  return `${after.footsteps - before.footsteps} steps on ${kind} sounding like ${after.lastStep}`;
+});
+
+await check('birds sing at dawn, crickets chirp at night', async () => {
+  await setHour(5.4);
+  await wait(2500);
+  const dawn = (await sound()).levels;
+  await setHour(23.5);
+  await wait(2500);
+  const night = (await sound()).levels;
+  await setHour(10);
+  expect(dawn.dawnChorus > 0.05, `the dawn chorus is at ${dawn.dawnChorus}`);
+  expect(night.dawnChorus < 0.02, `the dawn chorus still sings at night (${night.dawnChorus})`);
+  expect(night.crickets > 0.05, `the crickets are at ${night.crickets}`);
+  expect(dawn.breeze > 0.05, `the wind is at ${dawn.breeze}`);
+  return `dawn chorus ${dawn.dawnChorus.toFixed(2)}, crickets ${night.crickets.toFixed(2)}, wind ${dawn.breeze.toFixed(2)}`;
+});
+
+await check('music plays after its silence and stops when switched off', async () => {
+  await page.evaluate(() => window.titanWorld.engine.sound.endMusicSilence());
+  await page.waitForFunction(() => window.titanWorld.engine.sound.status.music.state === 'playing', null, { timeout: 5000 });
+  await wait(2500);
+  const playing = await sound();
+  expect(playing.music.problems.length === 0, playing.music.problems.join(', '));
+  await page.evaluate(() => window.titanWorld.configuration.update({ musicOn: false }));
+  await wait(3500);
+  const stopped = await sound();
+  await page.evaluate(() => window.titanWorld.configuration.update({ musicOn: true }));
+  expect(stopped.music.state === 'resting', `the music is ${stopped.music.state}`);
+  return `played "${playing.music.piece}"`;
+});
+
+await check('the world falls silent while paused', async () => {
+  await page.evaluate(() => window.titanWorld.configuration.update({ musicOn: false }));
+  await wait(3200);
+  const running = await loudness();
+  await page.keyboard.press('KeyP');
+  await wait(2000);
+  const paused = await loudness();
+  await page.keyboard.press('KeyP');
+  await page.evaluate(() => window.titanWorld.configuration.update({ musicOn: true }));
+  expect(running > 0.0005, `the world is silent even when running (${running})`);
+  expect(paused < running * 0.05, `paused ${paused}, running ${running}`);
+  return `output ${running.toFixed(4)} running, ${paused.toFixed(5)} paused`;
+});
+
 console.log('\nObserve mode');
 await check('V switches to free flight, and W and E fly', async () => {
   await page.keyboard.press('KeyV');
@@ -414,13 +501,35 @@ await check('the player swims in the lake and keeps the head above water', async
   await wait(3500);
   const before = (await app.status()).body;
   expect(before.medium === 'water', `the body is on ${before.medium}`);
+  const splashes = (await sound()).splashes;
   const during = await hold(['KeyW'], 3000);
   const { body } = await app.status();
   await page.screenshot({ path: join(OUTPUT, 'swimming.png') });
   const moved = flatDistance(before, body);
   expect(moved > 1.5 && moved < 4, `swam ${moved.toFixed(1)} m in 3 s`);
   expect(body.waterDepth > 1.2 && body.waterDepth < 1.65, `the water reaches ${body.waterDepth.toFixed(2)} m up`);
-  return `${during.speed.toFixed(2)} m/s`;
+  const strokes = (await sound()).splashes - splashes;
+  expect(strokes >= 2, `only ${strokes} swimming strokes were heard`);
+  return `${during.speed.toFixed(2)} m/s, ${strokes} strokes heard`;
+});
+
+await check('the lake shore and the river are heard from where they are', async () => {
+  // The middle of the lake is far from every shore; the bank of the river is right beside it.
+  const lakeMiddle = (await sound()).levels.lake;
+  const bank = await page.evaluate(() => {
+    const { river } = window.titanWorld.engine.world.plan;
+    const point = river[Math.floor(river.length / 2)];
+    return { x: point.x + point.halfWidth + 4, z: point.z, level: point.level };
+  });
+  const ground = await page.evaluate(({ x, z }) => window.titanWorld.engine.world.heightAt(x, z), bank);
+  await fly({ x: bank.x, y: Math.max(ground, bank.level) + 1.7, z: bank.z }, { x: bank.x - 20, y: bank.level, z: bank.z });
+  await wait(2500);
+  const atRiver = (await sound()).levels;
+  // Back into the swimmer's body, as the following tests expect.
+  await page.keyboard.press('KeyV');
+  await wait(2800);
+  expect(atRiver.river > 0.25, `the river is at ${atRiver.river} on its bank`);
+  return `lake ${lakeMiddle.toFixed(2)} from its middle, river ${atRiver.river.toFixed(2)} on its bank`;
 });
 
 await page.keyboard.press('KeyV');

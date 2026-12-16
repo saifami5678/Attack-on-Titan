@@ -23,7 +23,14 @@ export interface AvatarSurroundings {
   probe: GroundProbe;
   /** Called with a place on the water surface and how strongly it is disturbed. */
   disturbWater: (x: number, z: number, strength: number) => void;
+  /** Called when a foot touches the ground, with the body's speed and the water depth there. */
+  footfall: (spot: Vector3, speed: number, waterDepth: number) => void;
+  /** Called for each swimming stroke, and when jumping into deep water; strength 0 to 1. */
+  splash: (x: number, y: number, z: number, strength: number) => void;
 }
+
+/** Falling faster than this into deep water, in metres per second, makes a big splash. */
+const PLUNGE_SPEED = 2.5;
 
 interface AvatarParts {
   model: HumanModel;
@@ -50,6 +57,8 @@ export class PlayerAvatar {
   /** Direction that a standing body should turn to, until it walks off. */
   private wish: number | null = null;
   private sinceRipple = 0;
+  /** Water depth at the body in the previous frame. */
+  private lastDepth = 0;
   /** Where the controller put the feet in the previous frame. */
   private readonly lastFeet = new Vector3();
   /** Height still to be climbed after the controller hopped onto a step. */
@@ -63,8 +72,9 @@ export class PlayerAvatar {
     private readonly surroundings: AvatarSurroundings,
   ) {
     this.motion = new HumanMotion(parts.model.skeleton, (spot) => {
-      const { waterDepth } = this.input;
+      const { waterDepth, velocity } = this.input;
       if (waterDepth > 0.02) surroundings.disturbWater(spot.x, spot.z, Math.min(0.5, 0.2 + waterDepth * 0.4));
+      surroundings.footfall(spot, Math.hypot(velocity.x, velocity.z), waterDepth);
     });
   }
 
@@ -178,12 +188,21 @@ export class PlayerAvatar {
     if (depth > 0.02) wet.z = Math.min(1, wet.z + seconds * 4);
     else wet.z = Math.max(0, wet.z - seconds / DRYING_SECONDS);
 
-    // Swimmers and waders leave a trail of rings.
+    // Swimmers and waders leave a trail of rings; swimmers are heard with every stroke.
     this.sinceRipple += seconds * (0.35 + player.speed);
     if (depth > 0.3 && this.sinceRipple > 0.75) {
       this.sinceRipple = 0;
       const strength = smoothstep(0, 1.2, player.speed) * 0.45 + 0.12;
       this.surroundings.disturbWater(this.place.x, this.place.z, strength);
+      if (player.medium === 'water') {
+        this.surroundings.splash(this.place.x, this.place.y + depth, this.place.z, strength * 0.9);
+      }
+    }
+    if (seconds > 0) {
+      if (this.lastDepth < 0.3 && depth >= 0.3 && player.motion.y < -PLUNGE_SPEED) {
+        this.surroundings.splash(this.place.x, this.place.y + depth, this.place.z, 1);
+      }
+      this.lastDepth = depth;
     }
   }
 

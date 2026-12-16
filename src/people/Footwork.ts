@@ -133,7 +133,7 @@ export class Footwork {
     });
   }
 
-  /** Continues on foot after a jump: the feet land where they are. */
+  /** Continues on foot after a jump: the feet land where they are, both at once. */
   land(walker: Walker, ankles: readonly Vector3[], probe: GroundProbe): void {
     this.moving = false;
     this.feet.forEach((foot, side) => {
@@ -142,9 +142,9 @@ export class Footwork {
       foot.spot.set(ankle.x, ground?.height ?? walker.position.y, ankle.z);
       foot.normal.copy(ground?.normal ?? new Vector3(0, 1, 0));
       foot.yaw = walker.yaw;
-      foot.planted = true;
       foot.pitch = 0;
       foot.toeBend = 0;
+      this.touchDown(foot, side);
       this.standOn(foot);
     });
   }

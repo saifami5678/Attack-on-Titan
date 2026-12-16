@@ -1,4 +1,5 @@
 import { Vector3 } from 'three';
+import { SoundSystem, type SoundStatus } from '../audio/SoundSystem';
 import { InputManager, type TapAction } from '../input/InputManager';
 import { PhysicsManager, initialisePhysics } from '../physics/PhysicsManager';
 import { TreeTrunks } from '../physics/TreeTrunks';
@@ -68,6 +69,7 @@ export interface EngineStatus {
   speed: number;
   grounded: boolean;
   exposure: number;
+  sound: SoundStatus;
 }
 
 /** Simulated start: a late-spring morning. */
@@ -86,6 +88,8 @@ export class Engine {
   readonly clock: SimulationClock;
   readonly simulation: SimulationManager;
   readonly rig = new CameraRig();
+  /** Everything that is heard. It starts after the first click or key press. */
+  readonly sound: SoundSystem;
   private readonly world: WorldManager;
   private readonly renderer: Renderer;
   private readonly input: InputManager;
@@ -128,7 +132,8 @@ export class Engine {
     this.simulation = new SimulationManager(this.clock);
     this.world = new WorldManager(this.clock, (error) => this.fail(error));
     this.simulation.addSystem(this.world);
-    this.body = new Embodiment(this.world);
+    this.sound = new SoundSystem(configuration, this.world);
+    this.body = new Embodiment(this.world, this.sound);
 
     this.renderer = new Renderer(canvas, () =>
       this.fail(new Error('The graphics chip was reset. Please reload the page.')),
@@ -467,6 +472,12 @@ export class Engine {
       this.rig.forward,
       this.renderer.pictureHeight,
     );
+    this.sound.update(seconds, {
+      eye: this.eye,
+      camera: this.rig.camera,
+      worldRunning: !this.frozen && !this.clock.paused && !this.building,
+      hour: this.clock.hourOfDay,
+    });
     const { lighting, nightAmount } = this.world;
     this.renderer.render(
       this.world.scene,
@@ -613,6 +624,7 @@ export class Engine {
       speed: this.currentMode === 'play' ? (this.player?.speed ?? 0) : this.observer.speed,
       grounded: this.player?.grounded ?? false,
       exposure: this.world.lighting.exposure,
+      sound: this.sound.status,
     };
   }
 

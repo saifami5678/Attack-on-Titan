@@ -26,7 +26,8 @@ export async function launchApp(options = {}) {
     viewport: { width: screen.width, height: screen.height },
     deviceScaleFactor: screen.scale,
   };
-  const launchOptions = { channel: 'chrome', headless: true, args: ['--use-angle=d3d11', '--ignore-gpu-blocklist'] };
+  // Sound plays, but silently, so that tests do not make noise.
+  const launchOptions = { channel: 'chrome', headless: true, args: ['--use-angle=d3d11', '--ignore-gpu-blocklist', '--mute-audio'] };
   const browser = userDataDir ? null : await chromium.launch(launchOptions);
   const context = browser
     ? await browser.newContext(contextOptions)

@@ -6,7 +6,7 @@ person, or fly over it, and control time.
 This is **Phase 3, in progress**. Phase 1 made the land, sky, light, physics, controls and
 clock. Phase 2 added water, a walled town, roads, trees and a person you can become. Phase 3
 is bringing the world to life. So far the person moves more naturally on stairs, on slopes,
-in turns and when running, and the land looks more natural.
+in turns and when running, the land looks more natural, and the world can be heard.
 
 - **Land:** a valley ringed by mountains, with sharp ridges, gullies cut by rain, bands of
   cliffs and slopes of loose stones below them. Rolling foothills lead down to a valley
@@ -26,6 +26,12 @@ in turns and when running, and the land looks more natural.
   They climb stairs, jump, wade and swim, and their feet stay where they step. On stairs
   each foot lands on a step, not on its edge. Uphill they lean forwards, take shorter steps
   and slow down; in sharp turns and when they stop running they take quick short steps.
+- **Sound:** wind that gusts, blows harder and whistles in the mountains, and rustles the
+  leaves in forests; birds in the trees by day, with a full chorus around sunrise; crickets,
+  an owl and a nightjar at night. The river, the streams and the waves on the lake shore
+  are heard from where they are, and fade with distance. Footsteps sound different on
+  grass, stone, earth, loose stones and snow, and water splashes when you wade and swim.
+  Now and then a calm piece of music plays, with a long quiet pause after each one.
 
 There are no other people or creatures yet. They are planned for Phase 3.
 
@@ -52,6 +58,9 @@ A main menu with your person standing in front of the town wall. Choose:
   in a street, on the wall, on a roof or in the lake.
 
 Click the world once so the mouse controls the view. Press **Esc** to get the mouse back.
+
+Sound starts with your first click or key press, because browsers do not allow a page to
+play sound before that. The first piece of music begins after about half a minute.
 
 ## Controls
 
@@ -90,6 +99,9 @@ All settings are in the main menu and are remembered after you close the browser
   computer gets hot, and raises it again when it cools.
 - **World seed**: any word or number. Each one creates different land and a different
   town, and the same seed always creates the same world. Try `Northern Reach`.
+- **Sound:** one slider for the sounds of the world (wind, animals, water, footsteps) and
+  one for the music, plus a switch to turn the music off. While the simulation is paused
+  or the menu is open during a visit, the world falls silent; the music goes on.
 
 ## What is not there yet
 
@@ -99,6 +111,8 @@ All settings are in the main menu and are remembered after you close the browser
 - The ground's shape is stored every 4 metres. Seen from high above, the gravel edges of
   the narrow streams therefore follow small steps, and here and there stones or a rock
   step break a stream's surface.
+- Sounds pass through walls and hills: nothing blocks or echoes them yet. There is no
+  weather, so no rain or thunder.
 
 ## If something goes wrong
 
@@ -125,7 +139,8 @@ How the code is organised is described in [CLAUDE.md](CLAUDE.md).
 
 ## Credits
 
-All photos and the starting material for the two people are public domain (CC0):
+All photos, recordings, music and the starting material for the two people are public
+domain (CC0, or works of the US National Park Service):
 
 - Ground, building, bark and leaf photos from [Poly Haven](https://polyhaven.com). See
   [ground](public/assets/textures/ground/SOURCES.md),
@@ -133,6 +148,14 @@ All photos and the starting material for the two people are public domain (CC0):
   [trees](public/assets/textures/trees/SOURCES.md).
 - Body, skin, hair and clothes from the MakeHuman community. See
   [people](public/assets/models/SOURCES.md).
+- Birdsong, crickets, the stream and wind in trees recorded by the National Park Service;
+  footsteps by Fantozzi, Kenney and Corsica_S; splashes by rubberduck; lake and river waves
+  by RandomMind; music by Kistol, pmiller, The Cynic Project and Joth. See
+  [ambience](public/assets/audio/ambience/SOURCES.md),
+  [birds](public/assets/audio/birds/SOURCES.md),
+  [footsteps](public/assets/audio/footsteps/SOURCES.md),
+  [water](public/assets/audio/water/SOURCES.md) and
+  [music](public/assets/audio/music/SOURCES.md).
 
-The landscape, town, wall, bridge, trees and all movement are made by this project's own
-code. The project contains no material from any film, series or game.
+The landscape, town, wall, bridge, trees, all movement and the wind are made by this
+project's own code. The project contains no material from any film, series or game.

@@ -18,6 +18,7 @@ export class DebugPanel {
     this.addGroup('Picture', ['Resolution', 'Draw calls', 'Triangles', 'GPU objects', 'Exposure']);
     this.addGroup('World', ['View', 'Player', 'Body', 'Cell', 'Land detail', 'Rocks', 'Trees', 'Buildings']);
     this.addGroup('Simulation', ['Updates', 'Rate', 'Sky calculation', 'World built in']);
+    this.addGroup('Sound', ['Sound', 'Loudest', 'Music']);
     this.addGroup('System', ['Memory', 'Chip']);
   }
 
@@ -78,6 +79,20 @@ export class DebugPanel {
     this.set('Rate', clock.paused ? 'paused' : `${clock.rate.toFixed(0)} s per second`);
     this.set('Sky calculation', ms(status.environmentMilliseconds));
     this.set('World built in', `${(status.generationMilliseconds / 1000).toFixed(1)} s`);
+    const { sound } = status;
+    const problems = sound.failed.length > 0 ? `, ${sound.failed.length} failed` : '';
+    this.set('Sound', `${sound.state}, ${sound.loaded} of ${sound.expected} recordings${problems}`);
+    const loudest = Object.entries(sound.levels)
+      .filter(([, level]) => level > 0.02)
+      .sort((a, b) => b[1] - a[1])
+      .slice(0, 3)
+      .map(([name, level]) => `${name} ${level.toFixed(2)}`);
+    this.set('Loudest', loudest.length > 0 ? loudest.join(', ') : 'quiet');
+    const { music } = sound;
+    this.set(
+      'Music',
+      music.piece ?? (music.state === 'resting' ? `quiet for ${Math.ceil(music.silenceLeft)} s more` : music.state),
+    );
     const memory = (performance as Performance & { memory?: MemoryInfo }).memory;
     this.set(
       'Memory',

@@ -1,5 +1,7 @@
 import { Vector3 } from 'three';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { hearSpread } from '../../src/audio/SoundMath';
+import { planWaterSounds } from '../../src/audio/WaterSounds';
 import { PhysicsManager, initialisePhysics } from '../../src/physics/PhysicsManager';
 import { TreeTrunks } from '../../src/physics/TreeTrunks';
 import { PlayerController } from '../../src/player/PlayerController';
@@ -278,5 +280,27 @@ describe('the settled land', () => {
     expect(gates.length).toBeGreaterThanOrEqual(2);
     expect(sections.length).toBe(corners.length);
     for (const corner of corners) expect(corner.top - groundAt(corner.x, corner.z)).toBeGreaterThan(8);
+  });
+
+  it('lets the river, the streams and the lake shore be heard from where they are', () => {
+    const { plan } = land;
+    const water = planWaterSounds(plan, (x, z) => sampleHeight(heights, x, z), (x, z) => sampleWaterLevel(land.waterLevels, x, z));
+    expect(water.river.length).toBe(plan.river.length);
+    expect(water.rush.length).toBeGreaterThanOrEqual(plan.streams.reduce((sum, stream) => sum + stream.length, 0));
+    // The shore is found in nearly every direction from the middle of the lake, at the water's edge.
+    expect(water.shore.length).toBeGreaterThan(150);
+    for (const point of water.shore) expect(Math.abs(groundAt(point.x, point.z) - plan.lake.level)).toBeLessThan(3);
+
+    const ear = 1.6;
+    const shore = water.shore[0];
+    const atShore = hearSpread(water.shore, shore.x, plan.lake.level + ear, shore.z, 260);
+    expect(atShore.loudness).toBeGreaterThan(0.6);
+    const mid = plan.river[Math.floor(plan.river.length / 2)];
+    const besideRiver = hearSpread(water.river, mid.x + mid.halfWidth + 3, mid.level + ear, mid.z, 320);
+    expect(besideRiver.loudness).toBeGreaterThan(0.5);
+    // In the middle of the town the river is at most a murmur.
+    const { town } = plan;
+    const inTown = hearSpread(water.river, town.x, town.height + ear, town.z, 320);
+    expect(inTown.loudness).toBeLessThan(besideRiver.loudness * 0.6);
   });
 });

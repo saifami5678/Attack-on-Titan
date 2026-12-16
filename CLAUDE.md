@@ -17,7 +17,8 @@ physics, IndexedDB. WebGL2 now; WebGPU may follow. Runs on Windows PCs.
 - Original content only. No copyrighted characters, places, artwork, models or music, and
   no claim of a licence, unless the owner confirms the rights were obtained. Keep the
   code modular so licensed content could be added later. Downloaded assets must be CC0 or
-  similar, and each folder lists its sources in `SOURCES.md`.
+  similar (such as US National Park Service recordings, which are public domain), and each
+  folder lists its sources in `SOURCES.md`.
 - Graphics should look as realistic as the target computer allows.
 
 ## Phases
@@ -59,9 +60,10 @@ Adding `?automation` to the address exposes `window.titanWorld` for tests.
 | `src/people` | Human body and skeleton, walking, running, jumping and swimming movement, feet placement |
 | `src/physics` | Rapier wrapper; tree trunks become solid only near the player |
 | `src/player` | The walking body, the drawn person, the follow camera, becoming the player, the flying observer |
+| `src/audio` | Everything heard: wind made in code, animals, water, footsteps, music (`SoundSystem.ts` connects them) |
 | `src/input`, `src/ui`, `src/storage` | Keys and mouse, menus and panels, saved settings |
 | `src/workers` | Background threads; messages are typed in `protocol.ts` |
-| `tools` | One-off scripts that turned downloaded CC0 files into the people and tree pictures |
+| `tools` | One-off scripts that turned downloaded CC0 files into the people and tree pictures, and shortened two recordings (`cut-mp3.mjs`) |
 
 ## Design decisions worth knowing
 
@@ -108,6 +110,17 @@ Adding `?automation` to the address exposes `window.titanWorld` for tests.
   slope, so the controller measures the ground's tilt with a ray and asks for more movement
   uphill. Tests in `tests/unit/player.test.ts` and
   `world.test.ts` cover sinking, stumbling and climbing cliffs; run them after any change.
+- **Sound** (`src/audio`) starts only after the first click or key press: creating an
+  `AudioContext` earlier makes Chrome print a warning, which fails the app test. It uses
+  Three.js's `AudioListener` and plain Web Audio nodes. Recordings are mixed to one channel
+  and evened out in loudness while loading (`SoundLibrary.ts`), so levels in the code mean
+  the same for every file; loops are made seamless there too. Rivers, streams and the lake
+  shore are lists of sound points (`WaterSounds.ts`); `hearSpread` adds them up into one
+  loudness and direction per kind of water, five times a second. Music is streamed through
+  an `<audio>` element, because a decoded piece would take about 90 MB. Wind is noise made
+  in code. World sounds fall silent with the world (paused, or the menu during a visit);
+  music does not. The app tests run Chrome with `--mute-audio` and read the levels from
+  `engine.sound.status` and `outputLevel()`.
 - **Settings have a version** (`settingsVersion` in `Configuration.ts`). When a default
   must change for people who already saved settings, raise it and add a step to
   `upgradeSettings`.
