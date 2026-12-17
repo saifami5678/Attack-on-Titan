@@ -1,5 +1,5 @@
 import { Vector3 } from 'three';
-import type { FigureBody } from './CrowdPoses';
+import type { BodyKind, FigureBody } from './CrowdPoses';
 import type { PosesRequest, PosesResponse } from '../workers/protocol';
 import type { RestBone } from './HumanSkeleton';
 import type { ShapeLevel } from './HumanModel';
@@ -45,9 +45,14 @@ export interface FigureFile {
   })[];
 }
 
-const FOLDER = 'assets/models/townspeople/';
+const FOLDERS: Readonly<Record<BodyKind, string>> = {
+  townsperson: 'assets/models/townspeople/',
+  titan: 'assets/models/titans/',
+};
+const FILES: Readonly<Record<BodyKind, string>> = { townsperson: 'townspeople', titan: 'titans' };
 
-export const figureUrl = (file: string): string => new URL(`${FOLDER}${file}`, document.baseURI).href;
+export const figureUrl = (file: string, kind: BodyKind = 'townsperson'): string =>
+  new URL(`${FOLDERS[kind]}${file}`, document.baseURI).href;
 
 async function fetchOk(url: string): Promise<Response> {
   const response = await fetch(url);
@@ -55,16 +60,16 @@ async function fetchOk(url: string): Promise<Response> {
   return response;
 }
 
-/** Loads the shapes of all townspeople. */
-export async function loadFigures(): Promise<FigureShape[]> {
+/** Loads the shapes of all townspeople, or of all Titans. */
+export async function loadFigures(kind: BodyKind = 'townsperson'): Promise<FigureShape[]> {
   const [description, numbers] = await Promise.all([
-    fetchOk(figureUrl('townspeople.json')).then((response) => response.json() as Promise<FigureFile>),
-    fetchOk(figureUrl('townspeople.bin')).then((response) => response.arrayBuffer()),
+    fetchOk(figureUrl(`${FILES[kind]}.json`, kind)).then((response) => response.json() as Promise<FigureFile>),
+    fetchOk(figureUrl(`${FILES[kind]}.bin`, kind)).then((response) => response.arrayBuffer()),
   ]);
   return readFigures(description, numbers);
 }
 
-/** Turns the two files made by tools/build-townspeople.mjs into figures. */
+/** Turns the two files made by tools/build-townspeople.mjs or build-titans.mjs into figures. */
 export function readFigures(description: FigureFile, numbers: ArrayBuffer): FigureShape[] {
   const view = <T>(Type: { new (buffer: ArrayBuffer, offset: number, length: number): T }, { offset, length }: Stored): T =>
     new Type(numbers, offset, length);
@@ -85,17 +90,21 @@ export function readFigures(description: FigureFile, numbers: ArrayBuffer): Figu
   }));
 }
 
-/** The figures of the townspeople and all their movements, ready to be drawn. */
+/** The figures of the townspeople or the Titans and all their movements, ready to be drawn. */
 export interface Townsfolk {
   shapes: FigureShape[];
   /** Every movement of every figure, one figure after the other (see CrowdPoses.ts). */
   poses: Float32Array<ArrayBuffer>;
   /** Metres walked during one round of each figure's walking movement. */
   strides: number[];
+  /** The same for running; 0 for Titans, who never run. */
+  runStrides: number[];
 }
 
+type Baked = Extract<PosesResponse, { type: 'baked' }>;
+
 /** Calculates the movements on another processor thread: it takes a few seconds on a small computer. */
-function bakeElsewhere(request: PosesRequest): Promise<{ rows: Float32Array<ArrayBuffer>; strides: number[] }> {
+function bakeElsewhere(request: PosesRequest): Promise<Baked> {
   return new Promise((resolve, reject) => {
     const worker = new Worker(new URL('../workers/poses.worker.ts', import.meta.url), { type: 'module' });
     worker.onmessage = (event: MessageEvent<PosesResponse>) => {
@@ -105,20 +114,22 @@ function bakeElsewhere(request: PosesRequest): Promise<{ rows: Float32Array<Arra
     };
     worker.onerror = (event) => {
       worker.terminate();
-      reject(new Error(`Calculating how the townspeople move failed: ${event.message || 'unknown reason'}`));
+      reject(new Error(`Calculating how people and Titans move failed: ${event.message || 'unknown reason'}`));
     };
     worker.postMessage(request);
   });
 }
 
-export async function loadTownsfolk(): Promise<Townsfolk> {
-  const shapes = await loadFigures();
+/** Loads the figures of one kind and calculates all their movements. */
+export async function loadTownsfolk(kind: BodyKind = 'townsperson'): Promise<Townsfolk> {
+  const shapes = await loadFigures(kind);
   const figures: FigureBody[] = shapes.map(({ bones, eyes, tool, elderly }) => ({
+    kind,
     bones: bones.map(({ name, parent, at }) => ({ name, parent, at: at.toArray() })),
     eyes: eyes.toArray(),
     tool,
     elderly,
   }));
-  const { rows, strides } = await bakeElsewhere({ figures });
-  return { shapes, poses: rows, strides };
+  const { rows, strides, runStrides } = await bakeElsewhere({ figures });
+  return { shapes, poses: rows, strides, runStrides };
 }

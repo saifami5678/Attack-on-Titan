@@ -41,9 +41,10 @@ const smoothstep = (value: number): number => {
   return t * t * (3 - 2 * t);
 };
 
-/** Keeps every movement of every figure, for the graphics chip to read. */
-export function createPoseTexture(poses: Float32Array<ArrayBuffer>, figures: number): DataTexture {
-  const texture = new DataTexture(poses, BONE_SLOTS * 3, figures * ROWS_PER_FIGURE, RGBAFormat, FloatType);
+/** Keeps every movement of every figure, for the graphics chip to read. Each row is one moment. */
+export function createPoseTexture(poses: Float32Array<ArrayBuffer>): DataTexture {
+  const width = BONE_SLOTS * 3;
+  const texture = new DataTexture(poses, width, poses.length / (width * 4), RGBAFormat, FloatType);
   texture.magFilter = NearestFilter;
   texture.minFilter = NearestFilter;
   texture.generateMipmaps = false;

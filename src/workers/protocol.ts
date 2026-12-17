@@ -95,11 +95,11 @@ export type UnpackResponse =
   | { type: 'unpacked'; pixels: Uint8Array<ArrayBuffer> }
   | { type: 'error'; message: string };
 
-/** Asks for the movements of the townspeople to be calculated (see CrowdPoses.ts). */
+/** Asks for the movements of townspeople or Titans to be calculated (see CrowdPoses.ts). */
 export interface PosesRequest {
   figures: FigureBody[];
 }
 
 export type PosesResponse =
-  | { type: 'baked'; rows: Float32Array<ArrayBuffer>; strides: number[] }
+  | { type: 'baked'; rows: Float32Array<ArrayBuffer>; strides: number[]; runStrides: number[] }
   | { type: 'error'; message: string };

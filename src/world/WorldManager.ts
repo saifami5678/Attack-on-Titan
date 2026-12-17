@@ -247,15 +247,17 @@ export class WorldManager implements SimulationSystem {
   /** Plans who lives in the town of this world, and puts everybody where the hour says. */
   private async settleTown(data: WorldData, folk: Townsfolk, preset: QualityPreset): Promise<void> {
     const life = planTownLife(data.plan, data, data.seed);
-    const strides = FIGURES.map((name) => folk.strides[folk.shapes.findIndex((shape) => shape.name === name)]);
-    this.townspeople = new Population(life.residents, life.streets, this.groundAt, this.clock, (figure) => strides[figure]);
+    const order = FIGURES.map((name) => folk.shapes.findIndex((shape) => shape.name === name));
+    this.townspeople = new Population(life.residents, life.streets, this.groundAt, this.clock, (figure, running) =>
+      (running ? folk.runStrides : folk.strides)[order[figure]],
+    );
     await this.dressCrowd(folk, preset);
   }
 
   private async dressCrowd(folk: Townsfolk, preset: QualityPreset): Promise<void> {
     const people = this.townspeople?.people ?? [];
     const counts = FIGURES.map((_, figure) => people.filter(({ resident }) => resident.looks.figure === figure).length);
-    this.poseTexture ??= createPoseTexture(folk.poses, folk.shapes.length);
+    this.poseTexture ??= createPoseTexture(folk.poses);
     const crowd = await Crowd.create(folk, this.poseTexture, this.uniforms, preset, counts);
     this.removeCrowd();
     this.crowd = crowd;

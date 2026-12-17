@@ -2,21 +2,29 @@
 import { readFileSync } from 'node:fs';
 import { Matrix4, Vector3 } from 'three';
 import { beforeAll, describe, expect, it } from 'vitest';
-import { CLIP, CLIP_COUNT, CLIP_FRAMES, ROWS_PER_CLIP } from '../../src/people/Clips';
-import { bakePoses, FLOATS_PER_ROW, TOOL_SLOT, type BakedPoses, type FigureBody } from '../../src/people/CrowdPoses';
+import { CLIP, CLIP_COUNT, CLIP_FRAMES, REACH_LOWEST, ROWS_PER_CLIP, TITAN_CLIP, TITAN_CLIP_COUNT } from '../../src/people/Clips';
+import {
+  bakePoses,
+  FLOATS_PER_ROW,
+  REACH_HAND,
+  TOOL_SLOT,
+  type BakedPoses,
+  type BodyKind,
+  type FigureBody,
+} from '../../src/people/CrowdPoses';
 import { readFigures, type FigureFile, type FigureShape } from '../../src/people/Figures';
 
-const FOLDER = 'public/assets/models/townspeople/';
-
-function loadFigures(): FigureShape[] {
-  const description = JSON.parse(readFileSync(`${FOLDER}townspeople.json`, 'utf8')) as FigureFile;
-  const bytes = readFileSync(`${FOLDER}townspeople.bin`) as Uint8Array;
+function loadFigures(kind: BodyKind = 'townsperson'): FigureShape[] {
+  const [folder, file] = kind === 'titan' ? ['titans', 'titans'] : ['townspeople', 'townspeople'];
+  const description = JSON.parse(readFileSync(`public/assets/models/${folder}/${file}.json`, 'utf8')) as FigureFile;
+  const bytes = readFileSync(`public/assets/models/${folder}/${file}.bin`) as Uint8Array;
   const copy = new Uint8Array(bytes.length);
   copy.set(bytes);
   return readFigures(description, copy.buffer);
 }
 
-const bodyOf = (figure: FigureShape): FigureBody => ({
+const bodyOf = (figure: FigureShape, kind: BodyKind = 'townsperson'): FigureBody => ({
+  kind,
   bones: figure.bones.map(({ name, parent, at }) => ({ name, parent, at: at.toArray() })),
   eyes: figure.eyes.toArray(),
   tool: figure.tool,
@@ -75,11 +83,14 @@ describe('townspeople', () => {
     }
   });
 
-  it('walk with a natural stride, the left foot down at the start', () => {
+  it('walk with a natural stride, the left foot down at the start, and run with longer strides', () => {
     const { figure, poses } = bake('labourer');
     // About 1.3 to 1.5 m per two steps at 1.3 m/s for a man of 1.78 m.
     expect(poses.stride).toBeGreaterThan(1.2);
     expect(poses.stride).toBeLessThan(1.7);
+    // Running at 3.4 m/s takes about 2 to 3 m per two steps.
+    expect(poses.runStride).toBeGreaterThan(1.9);
+    expect(poses.runStride).toBeLessThan(3.2);
     const foot = (side: string, row: number): Vector3 => {
       const bone = figure.bones.findIndex(({ name }) => name === `${side}_foot`);
       return posed(poses, row, bone, figure.bones[bone].at);
@@ -122,6 +133,64 @@ describe('townspeople', () => {
       // The blade goes up above the head and comes down to the soil.
       expect(Math.max(...strikes)).toBeGreaterThan(figure.height * 0.75);
       expect(Math.min(...strikes)).toBeLessThan(0.45);
+    }
+  });
+});
+
+describe('Titans', () => {
+  let figures: FigureShape[];
+  const baked = new Map<string, BakedPoses>();
+  const bake = (figure: FigureShape): BakedPoses => {
+    if (!baked.has(figure.name)) baked.set(figure.name, bakePoses(bodyOf(figure, 'titan')));
+    return baked.get(figure.name) as BakedPoses;
+  };
+
+  beforeAll(() => {
+    figures = loadFigures('titan');
+  });
+
+  it('come in five smooth figures without clothes, tools or pictures', () => {
+    expect(figures.map(({ name }) => name)).toEqual(['lanky', 'heavy', 'broad', 'aged', 'slight']);
+    for (const figure of figures) {
+      expect(figure.tool).toBeNull();
+      const counts = figure.levels.map(({ count }) => count);
+      expect(counts).toHaveLength(4);
+      counts.slice(1).forEach((count, i) => expect(count).toBeLessThan(counts[i]));
+      // Skin (0) and eyes (4) only.
+      const surfaces = new Set(Array.from({ length: figure.details.length / 4 }, (_, i) => figure.details[i * 4 + 2]));
+      expect([...surfaces].sort()).toEqual([0, 4]);
+      expect(figure.height).toBeGreaterThan(1.6);
+      expect(figure.height).toBeLessThan(2.05);
+    }
+  });
+
+  it('walk in loops, and reach down to the ground in front with the right hand while the feet stay put', () => {
+    for (const figure of figures) {
+      const poses = bake(figure);
+      expect(poses.rows.every(Number.isFinite)).toBe(true);
+      expect(poses.rows.length).toBe(TITAN_CLIP_COUNT * ROWS_PER_CLIP * FLOATS_PER_ROW);
+      expect(poses.stride).toBeGreaterThan(1);
+      expect(poses.stride).toBeLessThan(1.8);
+      expect(poses.runStride).toBe(0);
+      for (let clip = 0; clip < TITAN_CLIP_COUNT; clip += 1) {
+        const first = clip * ROWS_PER_CLIP;
+        const last = first + CLIP_FRAMES;
+        for (let i = 0; i < FLOATS_PER_ROW; i += 12) {
+          expect(poses.rows[last * FLOATS_PER_ROW + i]).toBeCloseTo(poses.rows[first * FLOATS_PER_ROW + i], 5);
+        }
+      }
+      const bone = (name: string): number => figure.bones.findIndex((candidate) => candidate.name === name);
+      const at = (name: string, frame: number): Vector3 =>
+        posed(poses, TITAN_CLIP.reach * ROWS_PER_CLIP + frame, bone(name), figure.bones[bone(name)].at);
+      const lowest = Math.round(REACH_LOWEST * CLIP_FRAMES);
+      const size = figure.eyes.y / 1.63;
+      const hand = at('right_hand', lowest);
+      // The hand comes down in front, near where the Titan code expects it.
+      expect(hand.y).toBeLessThan(at('right_hand', 0).y - 0.25 * size);
+      expect(hand.z).toBeGreaterThan(0.3 * size);
+      expect(hand.distanceTo(new Vector3(REACH_HAND.x, REACH_HAND.y, REACH_HAND.z).multiplyScalar(size))).toBeLessThan(0.3 * size);
+      const ankle = figure.bones[bone('left_foot')].at.y;
+      for (const side of ['left', 'right']) expect(at(`${side}_foot`, lowest).y).toBeLessThan(ankle + 0.05);
     }
   });
 });

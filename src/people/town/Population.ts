@@ -123,14 +123,14 @@ export class Population implements SimulationSystem {
   private seconds = 0;
 
   /**
-   * @param strideOf metres that a figure walks during one round of the walking movement
+   * @param strideOf metres that a figure covers during one round of the walking or running movement
    */
   constructor(
     residents: readonly Resident[],
     private readonly streets: StreetMap,
     private readonly groundAt: (x: number, z: number) => number,
     private readonly clock: SimulationClock,
-    private readonly strideOf: (figure: number) => number,
+    private readonly strideOf: (figure: number, running: boolean) => number,
   ) {
     this.people = residents.filter(({ duties }) => duties.length > 0).map((resident, id) => new Townsperson(id, resident));
     this.lastClock = clock.elapsedSeconds;
@@ -418,9 +418,9 @@ export class Population implements SimulationSystem {
 
   /** Tells the sound system about each foot that comes down. */
   private countStep(person: Townsperson, move: number, away: number): void {
-    if (!this.onFootstep || away > 16 || person.now !== CLIP.walk) return;
+    if (!this.onFootstep || away > 16 || (person.now !== CLIP.walk && person.now !== CLIP.run)) return;
     const { looks } = person.resident;
-    const rounds = move / (this.strideOf(looks.figure) * looks.size);
+    const rounds = move / (this.strideOf(looks.figure, person.now === CLIP.run) * looks.size);
     if (Math.floor(person.nowTime * 2) !== Math.floor((person.nowTime + rounds) * 2)) this.onFootstep(person, away);
   }
 
@@ -483,7 +483,9 @@ export class Population implements SimulationSystem {
   private play(person: Townsperson, seconds: number): void {
     const { looks } = person.resident;
     const round = (clip: Clip): number =>
-      clip === CLIP.walk ? (person.speed * seconds) / (this.strideOf(looks.figure) * looks.size) : seconds / CLIP_SECONDS[clip];
+      clip === CLIP.walk || clip === CLIP.run
+        ? (person.speed * seconds) / (this.strideOf(looks.figure, clip === CLIP.run) * looks.size)
+        : seconds / CLIP_SECONDS[clip];
     person.nowTime = (person.nowTime + round(person.now)) % 1;
     person.beforeTime = (person.beforeTime + round(person.before)) % 1;
     person.change = Math.min(1, person.change + seconds / 0.35);
