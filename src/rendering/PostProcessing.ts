@@ -317,6 +317,15 @@ export class PostProcessing {
     }
   }
 
+  /** Gets every material of a scene ready to draw, several at once, without holding up the app. */
+  async prepare(scene: Scene, camera: PerspectiveCamera): Promise<void> {
+    // Materials are adapted to what they are drawn into, so this has to be set first.
+    this.renderer.setRenderTarget(this.sceneTarget);
+    const ready = this.renderer.compileAsync(scene, camera);
+    this.renderer.setRenderTarget(null);
+    await ready;
+  }
+
   private draw(material: ShaderMaterial, target: WebGLRenderTarget | null): void {
     this.renderer.setRenderTarget(target);
     this.quad.material = material;

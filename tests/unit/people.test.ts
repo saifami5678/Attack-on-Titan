@@ -12,7 +12,7 @@ const STEP = 1 / 60;
 interface ModelFile {
   scenes: { extras: { eyeLevel: [number, number, number]; height: number } }[];
   nodes: { name?: string; mesh?: number; translation?: [number, number, number]; children?: number[] }[];
-  meshes: { name: string; primitives: { indices: number }[] }[];
+  meshes: { name: string; primitives: { indices: number; extras?: { levels?: { start: number; count: number }[] } }[] }[];
   accessors: { count: number }[];
   skins: { joints: number[] }[];
 }
@@ -146,8 +146,17 @@ describe('the model files', () => {
       expect(height - eyeLevel[1]).toBeLessThan(0.17);
       expect(model.meshes.map(({ name }) => name).sort()).toEqual(['drawn_body', 'drawn_head']);
       expect(model.skins[0].joints.length).toBeGreaterThan(50);
-      const corners = model.meshes.flatMap(({ primitives }) => primitives.map(({ indices }) => model.accessors[indices].count));
-      expect(corners.reduce((sum, count) => sum + count, 0) / 3).toBeLessThan(35_000);
+      // Every triangle of the full shape; simpler shapes for distance and shadows follow it.
+      const primitives = model.meshes.flatMap((mesh) => mesh.primitives);
+      const full = primitives.map(({ extras }) => extras?.levels?.[0]?.count ?? 0);
+      expect(full.every((count) => count > 0)).toBe(true);
+      expect(full.reduce((sum, count) => sum + count, 0) / 3).toBeLessThan(35_000);
+      for (const { indices, extras } of primitives) {
+        const levels = extras?.levels ?? [];
+        expect(levels.length).toBeGreaterThan(2);
+        const last = levels[levels.length - 1];
+        expect(last.start + last.count).toBe(model.accessors[indices].count);
+      }
       // Legs make up a little less than half of a person.
       const skeleton = readSkeleton(model);
       const share = (skeleton.legLength + skeleton.legs[0].ankleHeight) / height;

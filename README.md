@@ -6,7 +6,8 @@ person, or fly over it, and control time.
 This is **Phase 3, in progress**. Phase 1 made the land, sky, light, physics, controls and
 clock. Phase 2 added water, a walled town, roads, trees and a person you can become. Phase 3
 is bringing the world to life. So far the person moves more naturally on stairs, on slopes,
-in turns and when running, the land looks more natural, and the world can be heard.
+in turns and when running, the land looks more natural, the world can be heard, the town
+has people who go about their day, and it all runs faster on small computers.
 
 - **Land:** a valley ringed by mountains, with sharp ridges, gullies cut by rain, bands of
   cliffs and slopes of loose stones below them. Rolling foothills lead down to a valley
@@ -32,8 +33,17 @@ in turns and when running, the land looks more natural, and the world can be hea
   are heard from where they are, and fade with distance. Footsteps sound different on
   grass, stone, earth, loose stones and snow, and water splashes when you wade and swim.
   Now and then a calm piece of music plays, with a long quiet pause after each one.
+- **Townspeople:** about 240 people live in the town and on the farms: market sellers,
+  craftspeople, shoppers, neighbours, guards and farmers. Their day follows the clock. In
+  the morning they open their stalls, go to the market, run errands and meet friends; at
+  midday they eat at home; in the evening some go to the tavern; at night only the guards
+  are about. Guards keep watch at the gates and walk rounds along the wall; farmers hoe
+  their fields. People walk over the streets, step aside for each other and for you, turn
+  their heads to look at you when you come close, and talk in small groups, taking turns.
+  Nine different figures wear clothes in many colours. You cannot walk through them, and in
+  Observe mode a click on a person says who they are and what they are doing.
 
-There are no other people or creatures yet. They are planned for Phase 3.
+There are no creatures yet: the Titans come next.
 
 ## Start it
 
@@ -43,8 +53,10 @@ There are no other people or creatures yet. They are planned for Phase 3.
 2. Open the project folder: **Makoto's sim** on your desktop (the folder this file is in).
 3. Double-click **start-titan-world.bat**.
 
-Your browser opens by itself. Creating the world takes about 20 to 40 seconds. Keep the
-black window open while you play, and close it when you want to stop.
+Your browser opens by itself. The first time, the world is created and kept on your
+computer: that takes about half a minute, and up to two minutes on a small computer that
+is already hot. After that it opens in about 10 to 40 seconds. Keep the black window open
+while you play, and close it when you want to stop.
 
 If you prefer VS Code: open the folder, choose **Terminal > New Terminal**, type
 `npm.cmd run start` and press Enter.
@@ -95,6 +107,12 @@ All settings are in the main menu and are remembered after you close the browser
   - *Performance*: for tablets and laptops with built-in graphics, such as a Surface Go.
   - *Balanced*: for mid-range PCs.
   - *High Quality*: for PCs with a separate graphics card.
+
+  The sharper settings also show more townspeople in detail, and from further away. The
+  first time you choose Balanced or High Quality, sharper pictures of the ground and the
+  buildings (about 30 MB) are loaded once.
+- **Pictures per second:** *Automatic* draws 30 on Performance and 60 otherwise. 30 keeps
+  a tablet without a fan from overheating; it then stays smooth for longer.
 - **Soften the picture slightly when needed**: lowers the resolution a little when the
   computer gets hot, and raises it again when it cools.
 - **World seed**: any word or number. Each one creates different land and a different
@@ -113,6 +131,9 @@ All settings are in the main menu and are remembered after you close the browser
   step break a stream's surface.
 - Sounds pass through walls and hills: nothing blocks or echoes them yet. There is no
   weather, so no rain or thunder.
+- Townspeople do not speak, and they cannot be followed into a house: at the door they
+  fade away, and they come out again when their next task begins. Nobody crosses the
+  bridge yet.
 
 ## If something goes wrong
 
@@ -139,12 +160,12 @@ How the code is organised is described in [CLAUDE.md](CLAUDE.md).
 
 ## Credits
 
-All photos, recordings, music and the starting material for the two people are public
+All photos, recordings, music and the starting material for the people are public
 domain (CC0, or works of the US National Park Service):
 
 - Ground, building, bark and leaf photos from [Poly Haven](https://polyhaven.com). See
-  [ground](public/assets/textures/ground/SOURCES.md),
-  [buildings](public/assets/textures/structures/SOURCES.md) and
+  [ground](art/materials/ground/SOURCES.md),
+  [buildings](art/materials/structures/SOURCES.md) and
   [trees](public/assets/textures/trees/SOURCES.md).
 - Body, skin, hair and clothes from the MakeHuman community. See
   [people](public/assets/models/SOURCES.md).

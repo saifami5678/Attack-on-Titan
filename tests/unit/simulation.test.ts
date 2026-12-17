@@ -52,6 +52,15 @@ describe('SimulationClock', () => {
     expect(clock.reading).toEqual({ day: 2, hour: 18, minute: 30 });
   });
 
+  it('counts jumps made by hand, but not time passing, however fast', () => {
+    const clock = createClock(1000);
+    clock.advance(30);
+    expect(clock.jumps).toBe(0);
+    clock.setHourOfDay(3);
+    clock.setElapsedSeconds(5000);
+    expect(clock.jumps).toBe(2);
+  });
+
   it('rejects impossible speeds', () => {
     const clock = createClock();
     expect(() => clock.setTimeScale(0)).toThrow(RangeError);

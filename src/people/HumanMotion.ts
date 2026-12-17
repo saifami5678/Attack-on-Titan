@@ -70,6 +70,8 @@ export class HumanMotion {
    * ramp through the inner corners of a staircase while its feet stand on the steps.
    */
   private footing = 0;
+  /** Changes the pose just before the joints are bent, for movements such as talking or working. */
+  adjust: ((pose: HumanPose) => void) | null = null;
 
   constructor(
     readonly skeleton: HumanSkeleton,
@@ -169,6 +171,7 @@ export class HumanMotion {
       setSwimmingPose(this.swimming, this.skeleton, speed, this.stroke, look.yaw, look.pitch);
       this.pose.blend(this.swimming, smoothstep(0, 1, this.inWater));
     }
+    this.adjust?.(this.pose);
     this.solver.solve(this.pose);
   }
 

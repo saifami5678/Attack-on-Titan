@@ -26,6 +26,7 @@ export type Surroundings = Pick<WorldManager, 'heightAt' | 'waterLevelAt'>;
 
 const NAMES: Readonly<Partial<Record<SolidThing, string>>> = {
   rock: 'Boulder',
+  person: 'Townsperson',
   'town gate': 'Town gate',
   'great wall': 'Great wall',
   'wall tower': 'Wall tower',
@@ -74,9 +75,11 @@ export function inspectAlong(
   const reach = hit?.distance ?? RANGE;
   const tree = world.treeOnRay(origin, direction, reach);
   const water = findWater(world, origin, direction, tree?.distance ?? reach);
-  if (!hit && !tree && water === null) return null;
+  // People near the player are solid; the others are found by their place in the town.
+  const person = world.population?.firstOnRay(origin, direction, Math.min(reach + 0.4, water ?? Infinity, tree?.distance ?? Infinity));
+  if (!hit && !tree && water === null && !person) return null;
 
-  const distance = water ?? tree?.distance ?? reach;
+  const distance = person?.distance ?? water ?? tree?.distance ?? reach;
   const point = origin.clone().addScaledVector(direction, distance);
   const ground = world.describeGround(point.x, point.z);
   const report: InspectionReport = {
@@ -90,7 +93,11 @@ export function inspectAlong(
     address: regionAddressAt(point.x, point.z),
     details: [],
   };
-  if (water !== null) {
+  if (person) {
+    report.name = person.role;
+    report.thing = 'person';
+    report.details.push(['Doing', person.activity]);
+  } else if (water !== null) {
     report.name = world.nameOfWater(point.x, point.z);
     report.thing = 'water';
     if (ground) report.details.push(['Depth', `${ground.waterDepth.toFixed(1)} m`]);

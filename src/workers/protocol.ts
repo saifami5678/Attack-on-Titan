@@ -1,3 +1,4 @@
+import type { FigureBody } from '../people/CrowdPoses';
 import type { Direction } from '../simulation/Celestial';
 import type { WaterPiece } from '../world/WaterGeometry';
 import type { LampLight } from '../world/landscape/LampLight';
@@ -92,4 +93,13 @@ export interface UnpackRequest {
 
 export type UnpackResponse =
   | { type: 'unpacked'; pixels: Uint8Array<ArrayBuffer> }
+  | { type: 'error'; message: string };
+
+/** Asks for the movements of the townspeople to be calculated (see CrowdPoses.ts). */
+export interface PosesRequest {
+  figures: FigureBody[];
+}
+
+export type PosesResponse =
+  | { type: 'baked'; rows: Float32Array<ArrayBuffer>; strides: number[] }
   | { type: 'error'; message: string };

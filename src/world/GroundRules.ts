@@ -1,3 +1,7 @@
+import { HEIGHTMAP_SIZE, SAMPLE_SPACING } from './TerrainGenerator';
+import { REGION_SIZE } from './WorldCoordinates';
+import { EDGE_RANGE, WET_RANGE } from './landscape/SiteMaps';
+
 /**
  * Which material covers the ground where. The numbers live here once and are used
  * by the ground shader, the grass shader and the observer's inspection tool, so
@@ -81,4 +85,23 @@ export function classifyGround(
   if (site.canopy > 0.5) return 'Forest floor';
   const alpine = ramp(g.alpineStart, g.alpineFull, height);
   return steepness > 0.04 || alpine > 0.4 ? 'Mossy hillside' : 'Meadow';
+}
+
+/**
+ * What the site map (see SiteMaps.ts) says about the nearest height sample to a spot.
+ * Outside the region there is no water, road or tree.
+ */
+export function readSite(map: Uint8Array | null | undefined, x: number, z: number): SiteDetails {
+  const column = Math.round((x + REGION_SIZE / 2) / SAMPLE_SPACING);
+  const row = Math.round((z + REGION_SIZE / 2) / SAMPLE_SPACING);
+  const o = (row * HEIGHTMAP_SIZE + column) * 4;
+  if (!map || column < 0 || row < 0 || column >= HEIGHTMAP_SIZE || row >= HEIGHTMAP_SIZE) {
+    return { dry: 100, road: -100, paving: -100, canopy: 0 };
+  }
+  return {
+    dry: map[o] === 255 ? 100 : (map[o] / 255 - 0.5) * WET_RANGE,
+    road: (map[o + 1] / 255 - 0.5) * EDGE_RANGE,
+    paving: (map[o + 2] / 255 - 0.5) * EDGE_RANGE,
+    canopy: map[o + 3] / 255,
+  };
 }

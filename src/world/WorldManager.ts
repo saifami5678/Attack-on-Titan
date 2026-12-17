@@ -2,11 +2,17 @@ import {
   Scene,
   Vector3,
   type DataArrayTexture,
+  type DataTexture,
   type Material,
   type PerspectiveCamera,
   type WebGLRenderer,
 } from 'three';
+import { loadTownsfolk, type Townsfolk } from '../people/Figures';
+import { Population } from '../people/town/Population';
+import { FIGURES } from '../people/town/Residents';
+import { planTownLife } from '../people/town/TownLife';
 import { Clouds } from '../rendering/Clouds';
+import { Crowd, createPoseTexture } from '../rendering/Crowd';
 import { Forest } from '../rendering/Forest';
 import { GrassField } from '../rendering/GrassField';
 import { Lighting } from '../rendering/Lighting';
@@ -26,7 +32,7 @@ import type { SimulationSystem } from '../simulation/SimulationManager';
 import { SECONDS_PER_DAY, type SimulationClock } from '../simulation/SimulationClock';
 import type { WorldStore } from '../storage/WorldStore';
 import type { WorldData } from '../workers/protocol';
-import { classifyGround, type GroundKind, type SiteDetails } from './GroundRules';
+import { classifyGround, readSite, type GroundKind, type SiteDetails } from './GroundRules';
 import { smoothstep } from './Noise';
 import { createRockCollisionPoints } from './RockShapes';
 import { chooseStartingPlace, type StartingPlace } from './StartingPlace';
@@ -38,7 +44,6 @@ import { REGION_SIZE } from './WorldCoordinates';
 import { WorldTextures } from './WorldTextures';
 import { WorldWorkerClient } from './WorldWorkerClient';
 import type { LandscapePlan } from './landscape/Landscape';
-import { EDGE_RANGE, WET_RANGE } from './landscape/SiteMaps';
 import { collectSolids } from './structures/StructureSolids';
 
 /** Recalculate the sky when the sun has moved this far (about 0.4 degrees). */
@@ -90,8 +95,16 @@ export class WorldManager implements SimulationSystem {
   private horizon: WallHorizon | null = null;
   /** New land or water has not been checked against the horizon yet. */
   private freshParts = true;
+  /** The figures of the townspeople and all their movements; loaded once. */
+  private townsfolk: Promise<Townsfolk> | null = null;
+  private poseTexture: DataTexture | null = null;
+  private townspeople: Population | null = null;
+  private crowd: Crowd | null = null;
 
   private readonly lastSun = new Vector3(0, 0, 0);
+  /** The clock's count of jumps when the light last asked for, and the light shown, were calculated. */
+  private askedJumps = -1;
+  private shownJumps = -1;
   private lastEnvironmentMilliseconds = 0;
   private motionSeconds = 0;
 
@@ -140,9 +153,19 @@ export class WorldManager implements SimulationSystem {
     return this.forest?.counts ?? { solid: 0, total: 0 };
   }
 
-  /** Simulated motion: wind and clouds only move while the simulation runs. */
-  step(realSeconds: number): void {
+  /** The people of the town, or null before there is a world. */
+  get population(): Population | null {
+    return this.townspeople;
+  }
+
+  get crowdCounts(): { drawn: number; detailed: number } {
+    return this.crowd?.counts ?? { drawn: 0, detailed: 0 };
+  }
+
+  /** Simulated motion: wind and clouds only move while the simulation runs, and so do people. */
+  step(realSeconds: number, simulatedSeconds: number): void {
     this.motionSeconds += realSeconds * Math.min(8, Math.max(1, this.clock.timeScale));
+    this.townspeople?.step(realSeconds, simulatedSeconds);
   }
 
   /** Generates a new world from a seed, replacing the current one. */
@@ -152,6 +175,11 @@ export class WorldManager implements SimulationSystem {
     onProgress: (fraction: number, stage: string) => void,
   ): Promise<void> {
     const now = { land: 0, stage: 'Opening your world', files: 1, download: '' };
+    // Calculating how people move takes a few seconds; it goes on while the world opens.
+    const townsfolk = (this.townsfolk ??= loadTownsfolk());
+    townsfolk.catch(() => {
+      this.townsfolk = null;
+    });
     const report = (): void =>
       onProgress(now.land * 0.75 + now.files * 0.2, now.land >= 1 && now.files < 1 ? now.download : now.stage);
     const [data] = await Promise.all([
@@ -174,6 +202,8 @@ export class WorldManager implements SimulationSystem {
     this.worldTextures = new WorldTextures(data, this.uniforms);
     this.clouds.setVolume(data.cloudVolume);
     this.applyQuality(preset);
+    onProgress(0.97, 'Waking the townspeople');
+    await this.settleTown(data, await townsfolk, preset);
     this.lastSun.set(0, 0, 0);
     await this.refreshEnvironment(0.01);
     onProgress(1, 'Ready');
@@ -210,6 +240,33 @@ export class WorldManager implements SimulationSystem {
   async changeQuality(preset: QualityPreset): Promise<void> {
     await this.loadTextures(preset);
     this.applyQuality(preset);
+    const folk = await this.townsfolk;
+    if (folk && this.townspeople) await this.dressCrowd(folk, preset);
+  }
+
+  /** Plans who lives in the town of this world, and puts everybody where the hour says. */
+  private async settleTown(data: WorldData, folk: Townsfolk, preset: QualityPreset): Promise<void> {
+    const life = planTownLife(data.plan, data, data.seed);
+    const strides = FIGURES.map((name) => folk.strides[folk.shapes.findIndex((shape) => shape.name === name)]);
+    this.townspeople = new Population(life.residents, life.streets, this.groundAt, this.clock, (figure) => strides[figure]);
+    await this.dressCrowd(folk, preset);
+  }
+
+  private async dressCrowd(folk: Townsfolk, preset: QualityPreset): Promise<void> {
+    const people = this.townspeople?.people ?? [];
+    const counts = FIGURES.map((_, figure) => people.filter(({ resident }) => resident.looks.figure === figure).length);
+    this.poseTexture ??= createPoseTexture(folk.poses, folk.shapes.length);
+    const crowd = await Crowd.create(folk, this.poseTexture, this.uniforms, preset, counts);
+    this.removeCrowd();
+    this.crowd = crowd;
+    this.scene.add(crowd.group);
+  }
+
+  private removeCrowd(): void {
+    if (!this.crowd) return;
+    this.scene.remove(this.crowd.group);
+    this.crowd.dispose();
+    this.crowd = null;
   }
 
   private applyQuality(preset: QualityPreset): void {
@@ -268,6 +325,8 @@ export class WorldManager implements SimulationSystem {
 
   private removeWorld(): void {
     this.removeGroundCover();
+    this.removeCrowd();
+    this.townspeople = null;
     if (this.terrain) this.scene.remove(this.terrain.group);
     this.terrain?.dispose();
     this.terrain = null;
@@ -347,10 +406,23 @@ export class WorldManager implements SimulationSystem {
 
   private async refreshEnvironment(blendSeconds: number): Promise<void> {
     const state = this.skyState();
+    const jumps = this.clock.jumps;
     this.lastSun.set(state.sun.x, state.sun.y, state.sun.z);
+    this.askedJumps = jumps;
     const result = await this.worker.updateEnvironment(state);
     this.lastEnvironmentMilliseconds = result.milliseconds;
-    this.lighting.receive(result, blendSeconds);
+    // When the clock was set meanwhile, this light is already old: show it briefly, and the
+    // next frame asks for the right one.
+    this.lighting.receive(result, this.clock.jumps === jumps ? blendSeconds : 0.2);
+    this.shownJumps = jumps;
+  }
+
+  /**
+   * False from the moment the clock is set by hand until light calculated for the new time
+   * is shown. On a small computer that can take a few seconds.
+   */
+  get lightFollowsClock(): boolean {
+    return this.shownJumps === this.clock.jumps;
   }
 
   /** Drawing that must happen before the picture itself: some clouds, and once the tree pictures. */
@@ -375,7 +447,13 @@ export class WorldManager implements SimulationSystem {
     const { sun, moon, moonLit } = this.skyState();
 
     const moved = this.lastSun.angleTo(new Vector3(sun.x, sun.y, sun.z));
-    if (moved > SUN_STEP_RADIANS && this.lighting.settled && !this.worker.busyWithEnvironment) {
+    // After the clock was set by hand, the light does not wait for the last change to blend in.
+    const setByHand = this.askedJumps !== this.clock.jumps;
+    if (
+      (moved > SUN_STEP_RADIANS || setByHand) &&
+      (this.lighting.settled || setByHand) &&
+      !this.worker.busyWithEnvironment
+    ) {
       // Blend for as long as the sun will need to reach its next step.
       const sunSpeed = this.clock.paused ? 0 : (this.clock.rate / SECONDS_PER_DAY) * 2 * Math.PI;
       const blend = sunSpeed > 0 ? SUN_STEP_RADIANS / sunSpeed : 0.25;
@@ -409,6 +487,7 @@ export class WorldManager implements SimulationSystem {
     this.forest?.update(camera, viewer, zoom, horizon);
     this.uniforms.uLampPower.value = this.lampPower;
     this.structures?.update(camera, viewer, zoom, this.litWindows, this.clock.hourOfDay, horizon);
+    if (this.townspeople) this.crowd?.update(this.townspeople.people, camera, viewer, horizon);
   }
 
   /** Street lamps are lit at dusk and put out after sunrise: 0 off, 1 fully lit. */
@@ -478,17 +557,7 @@ export class WorldManager implements SimulationSystem {
   }
 
   private siteAt(x: number, z: number): SiteDetails {
-    const column = Math.round((x + REGION_SIZE / 2) / SAMPLE_SPACING);
-    const row = Math.round((z + REGION_SIZE / 2) / SAMPLE_SPACING);
-    const map = this.data?.siteMap;
-    const o = (row * HEIGHTMAP_SIZE + column) * 4;
-    if (!map || map[o] === undefined) return { dry: 100, road: -100, paving: -100, canopy: 0 };
-    return {
-      dry: map[o] === 255 ? 100 : (map[o] / 255 - 0.5) * WET_RANGE,
-      road: (map[o + 1] / 255 - 0.5) * EDGE_RANGE,
-      paving: (map[o + 2] / 255 - 0.5) * EDGE_RANGE,
-      canopy: map[o + 3] / 255,
-    };
+    return readSite(this.data?.siteMap, x, z);
   }
 
   /** Water flow at a spot, unpacked from the 16-bit surface map. */

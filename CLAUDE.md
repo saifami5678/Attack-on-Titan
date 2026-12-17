@@ -29,12 +29,16 @@ The owner set the order of Phases 2 to 4; the rest follows the original plan and
 2. **Water, town, walls, trees and a playable person** (done: see README)
 3. **Living world** (approved, being built), in this order: natural movement on stairs, slopes
    and when running; better terrain; sounds (wind, birds, water, footsteps) and separate calm
-   music; townspeople with a daily life; Titans; then speed work.
+   music; townspeople with a daily life; Titans; then speed work. The first four are done,
+   together with a first round of speed work (ready-made materials, kept world, frame limit).
    Owner's choices: a caught player fades out and wakes up safe inside the walls, with no gore;
    Titans are original, smooth like mannequins and unclothed; music and sounds are CC0
    recordings.
 4. **Storyline** (owner's request; needs its own plan)
 5. Streaming of more regions, advanced simulation, persistence, refinement
+
+Steam: the owner wants to publish there, but only after the lag is fixed and all phases are
+done. Steam charges a fee per game, which the S$0 budget does not cover yet.
 
 ## Commands
 
@@ -57,13 +61,15 @@ Adding `?automation` to the address exposes `window.titanWorld` for tests.
 | `src/world/landscape` | The plan of the world: river, lake and streams, town site, streets, houses, roads, farms, forests |
 | `src/world/structures` | Shapes of houses, the great wall, the hall, the bridge and street furniture, plus their solid shapes |
 | `src/rendering` | Sky, clouds, light, ground, grass, rocks, water, trees, buildings, people's skin, final picture, quality presets |
-| `src/people` | Human body and skeleton, walking, running, jumping and swimming movement, feet placement |
+| `src/people` | Human body and skeleton, walking, running, jumping and swimming movement, feet placement; the townspeople's figures and their baked movements (`Figures.ts`, `CrowdPoses.ts`, `Clips.ts`) |
+| `src/people/town` | Townspeople: who lives where and what they do each hour (`Residents.ts`), the street network (`StreetMap.ts`), things to walk round (`Obstacles.ts`), everybody's movement (`Population.ts`) |
 | `src/physics` | Rapier wrapper; tree trunks become solid only near the player |
 | `src/player` | The walking body, the drawn person, the follow camera, becoming the player, the flying observer |
 | `src/audio` | Everything heard: wind made in code, animals, water, footsteps, music (`SoundSystem.ts` connects them) |
-| `src/input`, `src/ui`, `src/storage` | Keys and mouse, menus and panels, saved settings |
+| `src/input`, `src/ui`, `src/storage` | Keys and mouse, menus and panels, saved settings, the kept world (`WorldStore.ts`) and downloads kept in the browser (`Downloads.ts`) |
 | `src/workers` | Background threads; messages are typed in `protocol.ts` |
-| `tools` | One-off scripts that turned downloaded CC0 files into the people and tree pictures, and shortened two recordings (`cut-mp3.mjs`) |
+| `tools` | One-off scripts that turned downloaded CC0 files into the people (`build-human`, `build-townspeople`, `townspeople-pictures`) and tree pictures, packed the materials (`pack-materials`), and shortened two recordings (`cut-mp3`); `world-version.mjs` is used by every build |
+| `art/materials` | The original ground and building photos with their sources; the game reads the packed copies in `public/assets/materials` |
 
 ## Design decisions worth knowing
 
@@ -124,6 +130,30 @@ Adding `?automation` to the address exposes `window.titanWorld` for tests.
 - **Loading needs rest from drawing.** While new graphics or another person load behind the
   menu, `Engine.pacePictures` draws only about two pictures a second. At full speed, drawing
   starves the loader on a small computer: four switches took 101 s instead of 42 s.
+- **Townspeople.** `planTownLife` (`TownLife.ts`, about 0.7 s) decides from the seed who
+  lives where and what each person does at every hour, and finds walkable routes between
+  their duties. `Population` moves them by the world clock: close to the viewer every
+  step, with giving way, and every sixth step further off; people out of sight are moved
+  along when the clock runs too fast to walk, or is set by hand. Their movements are not solved live like the
+  player's: `CrowdPoses.ts` calculates five loops (walk, stand, talk, tend, hoe) once per
+  figure in a worker, using the same `HumanMotion`, and stores them in a float texture of
+  bone matrices. `Crowd.ts` draws them with one instanced draw call per figure and level
+  of detail (four levels, the coarser ones also for shadows), skinned in the shader
+  (`CrowdMaterial.ts`). How many are drawn in detail comes from `preset.crowd`. People
+  near the player become solid capsules (`PeopleBodies.ts`), and `Inspector` can name them.
+- **Ready-made materials.** Ground and building photos are packed beforehand
+  (`tools/pack-materials.mjs`) into BC7, which the graphics chip reads directly, with all
+  smaller copies made. `MaterialLibrary` downloads `base.bin` always and `sharp.bin` only for
+  1024-pixel presets; `Downloads.ts` keeps them in the browser's Cache Storage. Chips
+  without BC7 get them unpacked, at the small size only.
+- **The world is kept.** Creating it takes half a minute or more on a small computer, so the
+  result is stored in IndexedDB (`WorldStore`). Its version is a hash of everything in
+  `src/world` and `src/workers` (`tools/world-version.mjs`), so any change there creates
+  the world anew.
+- **Fewer pictures, less heat.** `FRAME_LIMITS` caps drawing at 30 per second on Performance
+  (the menu's "Pictures per second"), which keeps a fanless tablet from throttling.
+  `WallHorizon` hides what the town wall covers. Shaders are compiled in parallel behind
+  the menu (`prepare()` with `compileAsync`). Boulders of one shape share one solid shape.
 - **Settings have a version** (`settingsVersion` in `Configuration.ts`). When a default
   must change for people who already saved settings, raise it and add a step to
   `upgradeSettings`.

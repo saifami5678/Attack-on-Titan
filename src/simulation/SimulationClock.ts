@@ -25,6 +25,7 @@ export class SimulationClock {
   /** Simulated seconds since midnight on day zero. */
   private elapsed: number;
   private isPaused = false;
+  private timesSet = 0;
   private scale: number;
   private realSecondsPerDay: number;
   private readonly startDayOfYear: number;
@@ -38,6 +39,11 @@ export class SimulationClock {
 
   get paused(): boolean {
     return this.isPaused;
+  }
+
+  /** How often the time was set by hand, which tells a jump apart from time passing quickly. */
+  get jumps(): number {
+    return this.timesSet;
   }
 
   get timeScale(): number {
@@ -107,6 +113,7 @@ export class SimulationClock {
     const wrapped = ((hour % 24) + 24) % 24;
     const dayStart = Math.floor(this.elapsed / SECONDS_PER_DAY) * SECONDS_PER_DAY;
     this.elapsed = dayStart + wrapped * 3600;
+    this.timesSet += 1;
   }
 
   /** Restores a saved time. */
@@ -115,5 +122,6 @@ export class SimulationClock {
       throw new RangeError(`Elapsed time must be zero or more, got ${seconds}`);
     }
     this.elapsed = seconds;
+    this.timesSet += 1;
   }
 }

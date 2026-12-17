@@ -1,5 +1,7 @@
 import { Matrix4, Vector3 } from 'three';
 import { beforeAll, describe, expect, it } from 'vitest';
+import type { Townsperson } from '../../src/people/town/Population';
+import { PeopleBodies } from '../../src/physics/PeopleBodies';
 import { PhysicsManager, initialisePhysics } from '../../src/physics/PhysicsManager';
 import { PlayerController, type MoveIntent } from '../../src/player/PlayerController';
 import { Atmosphere, groundIlluminance, skyToAmbient } from '../../src/rendering/Atmosphere';
@@ -363,6 +365,29 @@ describe('player movement', () => {
     run(physics, player, 1, STILL);
     run(physics, player, 3, { strafe: 0, advance: 1, sprint: false });
     expect(player.position.z).toBeGreaterThan(-5.2);
+  });
+
+  it('cannot walk through a townsperson, who stays solid while walking away', () => {
+    const { physics } = createFlatWorld();
+    const people = new PeopleBodies(physics);
+    const person = { x: 0, y: 100, z: -3, shown: 1, resident: { looks: { size: 1 } } } as unknown as Townsperson;
+    const player = new PlayerController(physics, new Vector3(0, 100.1, 0));
+    physics.step(STEP);
+    for (let i = 0; i < Math.round(3 / STEP); i += 1) {
+      people.update([person], player.position.x, player.position.z);
+      run(physics, player, STEP, { strafe: 0, advance: 1, sprint: false });
+    }
+    expect(people.count).toBe(1);
+    // The capsules of two bodies keep their middles about half a metre apart.
+    expect(player.position.z).toBeGreaterThan(-3 + 0.4);
+    // Somebody who walks off is followed by their solid shape, and far away they are no longer solid.
+    person.z = -6;
+    people.update([person], player.position.x, player.position.z);
+    run(physics, player, 1.2, { strafe: 0, advance: 1, sprint: false });
+    expect(player.position.z).toBeLessThan(-3);
+    person.z = -60;
+    people.update([person], player.position.x, player.position.z);
+    expect(people.count).toBe(0);
   });
 
   it('never falls through the generated land while sprinting across it', () => {

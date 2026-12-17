@@ -283,14 +283,20 @@ await check('] speeds time up and [ slows it down', async () => {
 
 await check('daylight changes from noon to dusk to night', async () => {
   const levels = {};
+  const waits = [];
   for (const [name, hour] of [['noon', 12], ['dusk', 18.6], ['midnight', 0.1]]) {
     await setHour(hour);
-    await wait(2500);
+    // The sky is calculated in a worker, which takes a few seconds on a small, hot computer.
+    const started = Date.now();
+    await page.waitForFunction(() => window.titanWorld.engine.world.lightFollowsClock, null, { timeout: 30_000 });
+    waits.push(Date.now() - started);
+    await wait(1500);
     levels[name] = await landBrightness(name);
   }
   expect(levels.noon > levels.dusk * 1.15, `noon ${levels.noon} is not clearly brighter than dusk ${levels.dusk}`);
   expect(levels.dusk > levels.midnight * 1.15, `midnight ${levels.midnight} is not clearly darker than dusk ${levels.dusk}`);
-  return Object.entries(levels).map(([name, level]) => `${name} ${level.toFixed(0)}`).join(', ');
+  const shown = Object.entries(levels).map(([name, level]) => `${name} ${level.toFixed(0)}`).join(', ');
+  return `${shown}; light followed after ${waits.map((ms) => (ms / 1000).toFixed(1)).join(', ')} s`;
 });
 
 await check('the time-of-day slider moves the sun', async () => {
@@ -551,6 +557,57 @@ await check('the lake shore and the river are heard from where they are', async 
 
 await page.keyboard.press('KeyV');
 await wait(900);
+
+console.log('\nTownspeople');
+await check('townspeople go about their day in the town', async () => {
+  await setHour(10);
+  await wait(2000);
+  await fly({ x: plaza.x + 26, y: plaza.y + 1.7, z: plaza.z + 4 }, { x: plaza.x, y: plaza.y + 1.2, z: plaza.z });
+  await wait(2500);
+  await page.screenshot({ path: join(OUTPUT, 'townspeople.png') });
+  const { townspeople: people } = await app.status();
+  expect(people.total > 150, `only ${people.total} people live in the town`);
+  expect(people.outside > people.total * 0.4, `only ${people.outside} are outside at 10:00`);
+  expect(people.walking > 5, `only ${people.walking} are walking`);
+  expect(people.drawn > 10 && people.detailed > 0, `${people.drawn} are drawn, ${people.detailed} in detail`);
+  return `${people.outside} of ${people.total} outside, ${people.walking} walking, ${people.drawn} drawn`;
+});
+
+await check('a townsperson can be inspected, and the others walk on', async () => {
+  const target = await page.evaluate(() => {
+    const { engine } = window.titanWorld;
+    const { eye } = engine;
+    const away = (p) => Math.hypot(p.x - eye.x, p.z - eye.z);
+    const [person] = engine.world.population.people
+      .filter((p) => p.shown > 0.99 && !p.path && away(p) > 3)
+      .sort((a, b) => away(a) - away(b));
+    return { x: person.x, y: person.y + 1.2 * person.resident.looks.size, z: person.z };
+  });
+  // From close beside them, so that nobody stands in between.
+  await fly({ x: target.x + 2.2, y: target.y + 0.3, z: target.z + 1.3 }, target);
+  await wait(800);
+  await page.evaluate(() => window.titanWorld.engine.inspect());
+  await wait(400);
+  const text = (await page.locator('.inspection').innerText()).replace(/\s+/g, ' ');
+  await page.screenshot({ path: join(OUTPUT, 'townsperson.png') });
+  expect(/Townsperson|Market seller|Craftsperson|Guard|Farmer/.test(text), `the panel says: ${text}`);
+  const walkers = () =>
+    page.evaluate(() =>
+      window.titanWorld.engine.world.population.people
+        .filter((p) => p.path && p.shown > 0.99)
+        .slice(0, 20)
+        .map(({ id, x, z }) => ({ id, x, z })),
+    );
+  const before = await walkers();
+  await wait(3000);
+  const after = await walkers();
+  const moved = before.filter((a) => {
+    const b = after.find((other) => other.id === a.id);
+    return b && flatDistance(a, b) > 1;
+  }).length;
+  expect(moved > 3, `only ${moved} of ${before.length} walkers moved in 3 s`);
+  return `${text.slice(0, 48)}; ${moved} of ${before.length} walkers moved`;
+});
 
 console.log('\nInterface');
 await check('F3 shows the debug panel and H hides the interface', async () => {

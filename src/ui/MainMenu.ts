@@ -115,7 +115,7 @@ export class MainMenu {
     this.describeQuality(configuration.settings.quality);
     const pace = segments({
       label: 'Pictures per second',
-      name: 'frame-limit',
+      name: 'frameLimit',
       choices: [
         { value: 'auto', label: 'Automatic' },
         ...FRAME_LIMITS.map((limit) => ({ value: String(limit), label: String(limit) })),

@@ -46,6 +46,11 @@ export interface QualityPreset {
   personTextureSize: number;
   /** Which shape shows the player: 0 has every triangle (about 30,000), 1 about a third of them. */
   personDetail: number;
+  /**
+   * Townspeople: how many may be drawn in detail and how many in a simpler shape (the rest
+   * as rough figures), how far away anybody is drawn, and the size of their pictures.
+   */
+  crowd: { detailed: number; simple: number; distance: number; textureSize: number };
   /** Blend two texture sizes for a less repetitive ground. */
   richGround: boolean;
   bloom: boolean;
@@ -82,6 +87,7 @@ export const QUALITY_PRESETS: Readonly<Record<QualityLevel, QualityPreset>> = {
     groundTextureSize: 512,
     personTextureSize: 1024,
     personDetail: 1,
+    crowd: { detailed: 8, simple: 40, distance: 220, textureSize: 512 },
     richGround: false,
     bloom: false,
     contactShading: false,
@@ -113,6 +119,7 @@ export const QUALITY_PRESETS: Readonly<Record<QualityLevel, QualityPreset>> = {
     groundTextureSize: 1024,
     personTextureSize: 2048,
     personDetail: 0,
+    crowd: { detailed: 14, simple: 70, distance: 320, textureSize: 512 },
     richGround: true,
     bloom: true,
     contactShading: false,
@@ -144,6 +151,7 @@ export const QUALITY_PRESETS: Readonly<Record<QualityLevel, QualityPreset>> = {
     groundTextureSize: 1024,
     personTextureSize: 2048,
     personDetail: 0,
+    crowd: { detailed: 20, simple: 100, distance: 450, textureSize: 1024 },
     richGround: true,
     bloom: true,
     contactShading: true,

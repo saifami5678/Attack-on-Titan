@@ -74,6 +74,11 @@ export class DebugPanel {
       `${status.trees.solid} detailed of ${status.trees.total.toLocaleString('en')}, ${status.solidTrunks} solid`,
     );
     this.set('Buildings', `${status.solidBuildingParts.toLocaleString('en')} solid parts`);
+    const people = status.townspeople;
+    this.set(
+      'Townspeople',
+      `${people.drawn} drawn (${people.detailed} in detail), ${people.outside} of ${people.total} outside, ${people.walking} walking, ${people.solid} solid`,
+    );
 
     this.set('Updates', status.simulationSteps.toLocaleString('en'));
     this.set('Rate', clock.paused ? 'paused' : `${clock.rate.toFixed(0)} s per second`);

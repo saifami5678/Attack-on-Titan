@@ -14,9 +14,26 @@ How they were changed: body shapes mixed, clothes fitted to the body, parts that
 hidden under clothes removed, a simpler skeleton for walking and swimming, all
 pictures combined into one colour picture and one detail picture per person.
 
+## Townspeople (`townspeople/`)
+
+`townspeople.bin`, `townspeople.json` and the pictures `<figure>_colour.jpg` and
+`<figure>_detail.jpg` of the nine figures were made by `tools/build-townspeople.mjs` and
+`tools/townspeople-pictures.mjs` from the same CC0 data and asset pack, plus these body-shape targets (downloaded 2026-12-17):
+
+| What | From | Licence |
+|---|---|---|
+| Body-shape targets for age, weight and origin (`macrodetails/universal-*`, `macrodetails/*-old-*` and `macrodetails/height/*-old-*`) | `makehuman/data/targets/macrodetails` in https://github.com/makehumancommunity/makehuman | CC0, see `LICENSE.ASSETS.md` in that repository |
+| Skins of young, middle-aged and old people of African, Asian and European origin; hair `short01` to `short04`, `braid01`, `bob01`, `bob02`, `ponytail01`; eyebrows `eyebrow009`, `eyebrow010`, `eyebrow012`; eyes `low-poly`; clothes `male_casualsuit01`, `male_casualsuit03`, `male_casualsuit05`, `male_worksuit01`, `female_elegantsuit01`, hat `fedora01`, shoes `shoes03` | `makehuman_system_assets_cc0.zip` (see above) | CC0 |
+
+Changed in the same ways as the two people above. In addition: clothes and hair are painted
+grey so that each townsperson wears their own colours, the hat is repainted as felt or
+straw, a dress is lengthened into a long skirt, and the spear and the hoe are simple
+shapes made by the build script itself. Every movement of the townspeople is calculated by
+this project's own code (`src/people/CrowdPoses.ts`).
+
 Not used: MakeHuman's program code (AGPL) and the walking animations that come with it
 (`animations/walks/*.bvh`, AGPL). Every movement of the people in this world (walking,
 running, jumping, swimming) is calculated by this project's own code in `src/people`.
 
-The two people are original: they do not depict any real person or any character from a
-film, series or game.
+The two people and the nine townspeople are original: they do not depict any real person
+or any character from a film, series or game.

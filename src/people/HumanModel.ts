@@ -29,7 +29,7 @@ export interface HumanFiles {
   detail: Texture;
 }
 
-async function loadPicture(url: string, size: number, isColour: boolean, anisotropy: number): Promise<Texture> {
+export async function loadPicture(url: string, size: number, isColour: boolean, anisotropy: number): Promise<Texture> {
   const response = await fetch(url);
   if (!response.ok) throw new Error(`Could not load ${url} (${response.status})`);
   const image = await createImageBitmap(await response.blob(), {

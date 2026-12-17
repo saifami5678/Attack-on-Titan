@@ -2,6 +2,7 @@ import { Vector3 } from 'three';
 import { SoundSystem, type SoundStatus } from '../audio/SoundSystem';
 import { InputManager, type TapAction } from '../input/InputManager';
 import { PhysicsManager, initialisePhysics } from '../physics/PhysicsManager';
+import { PeopleBodies } from '../physics/PeopleBodies';
 import { TreeTrunks } from '../physics/TreeTrunks';
 import type { Medium } from '../people/HumanMotion';
 import { Embodiment, type Look } from '../player/Embodiment';
@@ -71,6 +72,7 @@ export interface EngineStatus {
   grounded: boolean;
   exposure: number;
   sound: SoundStatus;
+  townspeople: { total: number; outside: number; walking: number; drawn: number; detailed: number; solid: number };
 }
 
 /** Simulated start: a late-spring morning. */
@@ -87,6 +89,9 @@ const STAND_STILL: MoveIntent = { strafe: 0, advance: 0, sprint: false };
 const WAITING_FRAME_SECONDS = 0.5;
 /** The observer keeps this far above water. */
 const ABOVE_WATER = 0.35;
+
+/** Lets the browser show what has changed before something slow begins. */
+const nextPicture = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 30));
 
 /** Connects every system and decides what happens on each step and each frame. */
 export class Engine {
@@ -106,6 +111,8 @@ export class Engine {
   private readonly sharpness = new AdaptiveResolution();
   private physics: PhysicsManager | null = null;
   private trunks: TreeTrunks | null = null;
+  /** Townspeople near the player, made solid. */
+  private people: PeopleBodies | null = null;
   private player: PlayerController | null = null;
 
   private currentMode: AppMode = 'menu';
@@ -114,6 +121,8 @@ export class Engine {
   /** Changes of graphics quality and character, one after the other. */
   private pendingChange: Promise<void> = Promise.resolve();
   private changesWaiting = 0;
+  /** New materials are being prepared. Drawing with them now would freeze the app until they are ready. */
+  private preparing = false;
 
   private readonly eye = new Vector3(0, 300, 0);
   private menuSeconds = 0;
@@ -203,14 +212,24 @@ export class Engine {
         ),
         this.body.dress(character, this.preset),
       ]);
+      this.events.emit('buildProgress', { fraction: 0.98, stage: 'Preparing the graphics chip' });
+      // Starts now, because it goes on by itself while everything is made solid.
+      const landReady = this.renderer.prepare(this.world.scene, this.rig.camera);
+      await nextPicture();
       this.player?.dispose();
       this.physics?.dispose();
       this.physics = new PhysicsManager();
       this.world.addToPhysics(this.physics);
       this.trunks = new TreeTrunks(this.physics, this.world.treeIndex);
+      this.people = new PeopleBodies(this.physics);
 
       const start = this.world.findStartingPlace();
       this.player = new PlayerController(this.physics, start.position);
+      const { population } = this.world;
+      if (population) {
+        population.player = this.player.position;
+        population.onFootstep = (person) => this.sound.footfall(new Vector3(person.x, person.y, person.z), person.speed, 0);
+      }
       this.trunks.update(start.position.x, start.position.z);
       // The first step registers all solid objects so nothing can be fallen through.
       this.physics.step(1 / 60);
@@ -219,6 +238,8 @@ export class Engine {
       this.observer.teleport(start.position.clone().add(new Vector3(0, 26, 0)));
       // In the menu, the player stands a little turned aside and looks at the viewer.
       this.body.enter(this.physics, this.player, start.yaw + Math.PI - 0.5);
+      await landReady;
+      await this.renderer.prepare(this.world.scene, this.rig.camera);
       this.placeMenuView(start.position, start.yaw);
       this.menuYaw = start.yaw;
       this.menuSeconds = 0;
@@ -357,6 +378,7 @@ export class Engine {
         await this.body.dress(this.configuration.settings.character, preset);
         this.sharpness.reset();
         this.applyRenderSize();
+        await this.preparePictures();
         this.events.emit('notice', `Graphics: ${preset.label}`);
       });
     } else if (changed.has('renderScale') || changed.has('automaticSharpness')) {
@@ -367,6 +389,16 @@ export class Engine {
       this.pacePictures();
       this.sharpness.reset();
       this.applyRenderSize();
+    }
+  }
+
+  /** The last picture stays on the screen until the new materials are ready. */
+  private async preparePictures(): Promise<void> {
+    this.preparing = true;
+    try {
+      await this.renderer.prepare(this.world.scene, this.rig.camera);
+    } finally {
+      this.preparing = false;
     }
   }
 
@@ -470,6 +502,8 @@ export class Engine {
         : STAND_STILL;
     const before = this.player.position;
     const water = this.world.waterLevelAt(before.x, before.z);
+    const { population } = this.world;
+    if (population) this.people?.update(population.people, before.x, before.z);
     this.player.step(seconds, intent, this.rig.yaw, settings, water);
     this.physics.step(seconds);
     const { x, z } = this.player.position;
@@ -491,6 +525,8 @@ export class Engine {
       this.applyRenderSize();
     }
     this.updateViewer(seconds, blend);
+    const { population } = this.world;
+    if (population) Object.assign(population.viewer, { x: this.eye.x, y: this.eye.y, z: this.eye.z });
     const ground = this.world.heightAt(this.eye.x, this.eye.z);
     this.rig.setClearance(
       this.currentMode === 'observe' && ground !== null ? this.eye.y - ground : 1,
@@ -508,6 +544,7 @@ export class Engine {
       worldRunning: !this.frozen && !this.clock.paused && !this.building,
       hour: this.clock.hourOfDay,
     });
+    if (this.preparing) return;
     const { lighting, nightAmount } = this.world;
     this.renderer.render(
       this.world.scene,
@@ -655,6 +692,11 @@ export class Engine {
       grounded: this.player?.grounded ?? false,
       exposure: this.world.lighting.exposure,
       sound: this.sound.status,
+      townspeople: {
+        ...(this.world.population?.report ?? { total: 0, outside: 0, walking: 0 }),
+        ...this.world.crowdCounts,
+        solid: this.people?.count ?? 0,
+      },
     };
   }
 

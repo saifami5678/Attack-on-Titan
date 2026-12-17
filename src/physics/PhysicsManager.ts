@@ -42,7 +42,7 @@ export interface RockColliderSource {
 }
 
 /** What a solid object is, for anything that asks what it has touched. */
-export type SolidThing = 'ground' | 'rock' | 'tree' | BuiltThing;
+export type SolidThing = 'ground' | 'rock' | 'tree' | 'person' | BuiltThing;
 
 export interface RayHit {
   point: Vector3;
@@ -88,6 +88,12 @@ export class PhysicsManager {
     return collider;
   }
 
+  /** Puts a solid object that has no body of its own somewhere else. */
+  move(collider: RAPIER.Collider, to: { x: number; y: number; z: number }): void {
+    collider.setTranslation(to);
+    this.changed = true;
+  }
+
   remove(collider: RAPIER.Collider): void {
     this.things.delete(collider.handle);
     this.world.removeCollider(collider, false);
@@ -125,7 +131,7 @@ export class PhysicsManager {
 
   addRocks(source: RockColliderSource): void {
     const { rocks } = source;
-    const shapes = Array.from({ length: ROCK_VARIANTS }, (_, i) => source.pointsOf(i));
+    const shapes = Array.from({ length: ROCK_VARIANTS }, (_, i) => this.outlineOf(source.pointsOf(i)));
     const matrix = new Matrix4();
     const position = new Vector3();
     const rotation = new Quaternion();
@@ -135,8 +141,8 @@ export class PhysicsManager {
       // Pebbles below shin height would only make walking bumpy.
       if (size < 0.3) continue;
       source.matrixOf(rocks, i, matrix).decompose(position, rotation, scale);
-      const points = shapes[rocks[i * ROCK_STRIDE + 7]].map((value) => value * size);
-      const description = RAPIER.ColliderDesc.convexHull(points);
+      const { corners, triangles } = shapes[rocks[i * ROCK_STRIDE + 7]];
+      const description = RAPIER.ColliderDesc.convexMesh(corners.map((value) => value * size), triangles);
       if (!description) throw new Error(`Could not build a solid shape for rock ${i}`);
       description
         .setTranslation(position.x, position.y, position.z)
@@ -145,6 +151,21 @@ export class PhysicsManager {
       this.addStatic(description, 'rock');
       this.rockCount += 1;
     }
+  }
+
+  /**
+   * The smallest bulging shape around some points. Finding it takes a while, so thousands of
+   * boulders share the few shapes there are, each in its own size.
+   */
+  private outlineOf(points: Float32Array): { corners: Float32Array; triangles: Uint32Array } {
+    const description = RAPIER.ColliderDesc.convexHull(points);
+    if (!description) throw new Error('Could not build a solid shape for a boulder');
+    const collider = this.world.createCollider(description);
+    const corners = collider.vertices();
+    const triangles = collider.indices();
+    this.world.removeCollider(collider, false);
+    if (!triangles) throw new Error('The physics engine did not return the sides of a boulder');
+    return { corners, triangles };
   }
 
   /**

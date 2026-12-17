@@ -135,6 +135,11 @@ export class Renderer {
     return this.height;
   }
 
+  /** Gets new materials ready, so that the first picture with them does not freeze the app. */
+  prepare(scene: Scene, camera: PerspectiveCamera): Promise<void> {
+    return this.post.prepare(scene, camera);
+  }
+
   /** @param prepare extra drawing to do first, such as painting clouds */
   render(
     scene: Scene,
