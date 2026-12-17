@@ -323,7 +323,17 @@ await check('sound started with the first click and every recording loaded', asy
 });
 
 await check('walking and running are heard, with steps that match the ground', async () => {
-  const before = await sound();
+  // Notes the ground below each foot at the moment it lands, next to the sound it made.
+  await page.evaluate(() => {
+    const { sound: system, world } = window.titanWorld.engine;
+    window.heardSteps = [];
+    system.footfall = (spot, speed, waterDepth) => {
+      const ground = world.describeGround(spot.x, spot.z);
+      Object.getPrototypeOf(system).footfall.call(system, spot, speed, waterDepth);
+      const raised = !ground || spot.y > ground.height + 0.25;
+      window.heardSteps.push({ kind: raised ? 'a building' : ground.kind, waterDepth, heard: system.status.lastStep });
+    };
+  });
   let level = 0;
   await page.keyboard.down('KeyW');
   for (let i = 0; i < 8; i += 1) {
@@ -331,15 +341,22 @@ await check('walking and running are heard, with steps that match the ground', a
     level = Math.max(level, await loudness());
   }
   await page.keyboard.up('KeyW');
-  const after = await sound();
-  const kind = await page.evaluate(() => {
-    const { status, world } = window.titanWorld.engine;
-    return world.describeGround(status.body.x, status.body.z).kind;
+  await wait(400);
+  const steps = await page.evaluate(() => {
+    delete window.titanWorld.engine.sound.footfall;
+    return window.heardSteps;
   });
-  expect(after.footsteps - before.footsteps >= 2, `only ${after.footsteps - before.footsteps} footsteps in 2 s`);
-  expect(['grass', 'stone', 'dirt', 'snow', 'gravel', 'water'].includes(after.lastStep), `last step: ${after.lastStep}`);
+  const right = {
+    Meadow: 'grass', 'Mossy hillside': 'grass', 'Bare rock': 'stone', 'Cobbled street': 'stone', 'a building': 'stone',
+    'Dirt road': 'dirt', 'Forest floor': 'dirt', Snow: 'snow', 'Loose stones': 'gravel',
+  };
+  const dry = steps.filter((step) => step.waterDepth === 0);
+  expect(dry.length >= 2, `only ${dry.length} footsteps on dry ground in 2 s`);
+  const wrong = dry.find((step) => step.heard !== right[step.kind]);
+  expect(!wrong, `a step on ${wrong?.kind} sounded like ${wrong?.heard}`);
   expect(level > 0.002, `the output is silent (${level})`);
-  return `${after.footsteps - before.footsteps} steps on ${kind} sounding like ${after.lastStep}`;
+  const pairs = new Set(dry.map((step) => `${step.kind}: ${step.heard}`));
+  return `${dry.length} steps, ${[...pairs].join(', ')}`;
 });
 
 await check('birds sing at dawn, crickets chirp at night', async () => {

@@ -1,5 +1,5 @@
-import { describe, expect, it, vi } from 'vitest';
-import { FIXED_STEP_SECONDS, StepAccumulator } from '../../src/core/GameLoop';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { FIXED_STEP_SECONDS, GameLoop, StepAccumulator } from '../../src/core/GameLoop';
 import { moonDirection, moonIllumination, sunDirection } from '../../src/simulation/Celestial';
 import { SECONDS_PER_DAY, SimulationClock } from '../../src/simulation/SimulationClock';
 import { SimulationManager } from '../../src/simulation/SimulationManager';
@@ -95,6 +95,37 @@ describe('StepAccumulator', () => {
     const accumulator = new StepAccumulator();
     expect(accumulator.add(10)).toBe(6);
     expect(accumulator.add(0)).toBe(0);
+  });
+});
+
+describe('GameLoop', () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it('draws rarely when asked to, and at full speed again afterwards', () => {
+    let next: FrameRequestCallback = () => {};
+    vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => {
+      next = callback;
+      return 1;
+    });
+    vi.stubGlobal('cancelAnimationFrame', () => {});
+    let frames = 0;
+    let now = 0;
+    const onError = vi.fn();
+    const loop = new GameLoop({ fixedUpdate: () => {}, frameUpdate: () => (frames += 1), onError });
+    const framesIn = (seconds: number): number => {
+      const before = frames;
+      for (let i = 0; i < seconds * 60; i += 1) next((now += 1000 / 60));
+      return frames - before;
+    };
+    loop.start();
+    expect(framesIn(3)).toBe(180);
+    loop.minimumFrameSeconds = 0.5;
+    const rare = framesIn(3);
+    expect(rare).toBeGreaterThanOrEqual(5);
+    expect(rare).toBeLessThanOrEqual(6);
+    loop.minimumFrameSeconds = 0;
+    expect(framesIn(3)).toBe(180);
+    expect(onError).not.toHaveBeenCalled();
   });
 });
 

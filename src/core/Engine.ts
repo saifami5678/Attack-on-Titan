@@ -79,6 +79,11 @@ const START_DAY_OF_YEAR = 52;
 const PORTRAIT = { ahead: 3.3, aside: 1.05, height: 1.42 };
 /** Hands off the controls. */
 const STAND_STILL: MoveIntent = { strafe: 0, advance: 0, sprint: false };
+/**
+ * Seconds between pictures while the menu waits for new graphics or another person. Drawing
+ * at full speed leaves a small computer so little time that loading takes several times longer.
+ */
+const WAITING_FRAME_SECONDS = 0.5;
 /** The observer keeps this far above water. */
 const ABOVE_WATER = 0.35;
 
@@ -107,6 +112,7 @@ export class Engine {
   private building = false;
   /** Changes of graphics quality and character, one after the other. */
   private pendingChange: Promise<void> = Promise.resolve();
+  private changesWaiting = 0;
 
   private readonly eye = new Vector3(0, 300, 0);
   private menuSeconds = 0;
@@ -255,6 +261,7 @@ export class Engine {
     }
     if (mode !== 'menu') this.hasSession = true;
     this.currentMode = mode;
+    this.pacePictures();
     this.input.setEnabled(mode !== 'menu');
     this.events.emit('inspected', null);
     this.events.emit('modeChanged', { mode, hasSession: this.hasSession });
@@ -356,9 +363,21 @@ export class Engine {
 
   /** Changes wait for each other, so quick repeated clicks are applied in order. */
   private queueChange(change: () => Promise<void>): void {
+    this.changesWaiting += 1;
+    this.pacePictures();
     this.pendingChange = this.pendingChange
       .then(change)
-      .catch((error: unknown) => this.fail(error));
+      .catch((error: unknown) => this.fail(error))
+      .finally(() => {
+        this.changesWaiting -= 1;
+        this.pacePictures();
+      });
+  }
+
+  /** Draws rarely while changes load behind the menu, and at full speed at any other time. */
+  private pacePictures(): void {
+    const waiting = this.changesWaiting > 0 && this.currentMode === 'menu';
+    this.loop.minimumFrameSeconds = waiting ? WAITING_FRAME_SECONDS : 0;
   }
 
   private handleTap(action: TapAction): void {

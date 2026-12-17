@@ -44,6 +44,11 @@ export class StepAccumulator {
 }
 
 export class GameLoop {
+  /**
+   * Shortest time between two drawn frames. Zero draws as often as possible; a longer
+   * time leaves the computer free for something else.
+   */
+  minimumFrameSeconds = 0;
   private readonly accumulator = new StepAccumulator();
   private requestId: number | null = null;
   private previousTime: number | null = null;
@@ -65,6 +70,7 @@ export class GameLoop {
     this.requestId = requestAnimationFrame(this.tick);
     const frameSeconds =
       this.previousTime === null ? 0 : Math.max(0, (now - this.previousTime) / 1000);
+    if (this.previousTime !== null && frameSeconds < this.minimumFrameSeconds) return;
     this.previousTime = now;
     try {
       const steps = this.accumulator.add(frameSeconds);

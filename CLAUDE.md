@@ -121,6 +121,9 @@ Adding `?automation` to the address exposes `window.titanWorld` for tests.
   in code. World sounds fall silent with the world (paused, or the menu during a visit);
   music does not. The app tests run Chrome with `--mute-audio` and read the levels from
   `engine.sound.status` and `outputLevel()`.
+- **Loading needs rest from drawing.** While new graphics or another person load behind the
+  menu, `Engine.pacePictures` draws only about two pictures a second. At full speed, drawing
+  starves the loader on a small computer: four switches took 101 s instead of 42 s.
 - **Settings have a version** (`settingsVersion` in `Configuration.ts`). When a default
   must change for people who already saved settings, raise it and add a step to
   `upgradeSettings`.
