@@ -1,9 +1,11 @@
-import type { QualityLevel } from '../core/Configuration';
+import type { FrameLimit, QualityLevel } from '../core/Configuration';
 
 /** Everything that differs between the three graphics settings, in one place. */
 export interface QualityPreset {
   label: string;
   description: string;
+  /** Pictures per second to draw at most, unless the player chooses otherwise. */
+  frameLimit: FrameLimit;
   /** Fraction of the screen's real resolution that is drawn. */
   renderScale: number;
   /** Edge smoothing samples per pixel; 0 turns it off. */
@@ -42,6 +44,8 @@ export interface QualityPreset {
   groundTextureSize: number;
   /** Pixels per side of the picture that a person's skin and clothes are read from. */
   personTextureSize: number;
+  /** Which shape shows the player: 0 has every triangle (about 30,000), 1 about a third of them. */
+  personDetail: number;
   /** Blend two texture sizes for a less repetitive ground. */
   richGround: boolean;
   bloom: boolean;
@@ -54,6 +58,8 @@ export const QUALITY_PRESETS: Readonly<Record<QualityLevel, QualityPreset>> = {
   performance: {
     label: 'Performance',
     description: 'For tablets and laptops with built-in graphics',
+    // A tablet without a fan overheats at 60 and then becomes far slower than 30.
+    frameLimit: 30,
     renderScale: 0.62,
     multisampling: 0,
     shadowMapSize: 1024,
@@ -75,6 +81,7 @@ export const QUALITY_PRESETS: Readonly<Record<QualityLevel, QualityPreset>> = {
     anisotropy: 2,
     groundTextureSize: 512,
     personTextureSize: 1024,
+    personDetail: 1,
     richGround: false,
     bloom: false,
     contactShading: false,
@@ -83,6 +90,7 @@ export const QUALITY_PRESETS: Readonly<Record<QualityLevel, QualityPreset>> = {
   balanced: {
     label: 'Balanced',
     description: 'For mid-range PCs',
+    frameLimit: 60,
     renderScale: 0.85,
     multisampling: 4,
     shadowMapSize: 2048,
@@ -104,6 +112,7 @@ export const QUALITY_PRESETS: Readonly<Record<QualityLevel, QualityPreset>> = {
     anisotropy: 4,
     groundTextureSize: 1024,
     personTextureSize: 2048,
+    personDetail: 0,
     richGround: true,
     bloom: true,
     contactShading: false,
@@ -112,6 +121,7 @@ export const QUALITY_PRESETS: Readonly<Record<QualityLevel, QualityPreset>> = {
   high: {
     label: 'High Quality',
     description: 'For PCs with a dedicated graphics card',
+    frameLimit: 60,
     renderScale: 1,
     multisampling: 4,
     shadowMapSize: 4096,
@@ -133,6 +143,7 @@ export const QUALITY_PRESETS: Readonly<Record<QualityLevel, QualityPreset>> = {
     anisotropy: 8,
     groundTextureSize: 1024,
     personTextureSize: 2048,
+    personDetail: 0,
     richGround: true,
     bloom: true,
     contactShading: true,

@@ -11,11 +11,15 @@ import {
   SkinnedMesh,
   Texture,
   Vector3,
+  type BufferGeometry,
   type Material,
 } from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import type { Character } from './Characters';
 import { HumanSkeleton, type RestBone } from './HumanSkeleton';
+
+/** Which shape casts the shadow. */
+const SHADOW_DETAIL = 2;
 
 export interface HumanFiles {
   scene: Object3D;
@@ -43,6 +47,20 @@ async function loadPicture(url: string, size: number, isColour: boolean, anisotr
   texture.anisotropy = anisotropy;
   texture.needsUpdate = true;
   return texture;
+}
+
+/** One of several shapes with ever fewer triangles, stored one after another in a single list. */
+export interface ShapeLevel {
+  start: number;
+  count: number;
+}
+
+/** Where each simpler shape begins in the list of triangles. */
+export function readLevels(geometry: BufferGeometry): ShapeLevel[] {
+  const levels = geometry.userData.levels as unknown;
+  const valid = (level: Partial<ShapeLevel>): boolean => Number.isInteger(level.start) && Number.isInteger(level.count);
+  if (Array.isArray(levels) && levels.length > 0 && levels.every(valid)) return levels as ShapeLevel[];
+  throw new Error('The model file does not say where its simpler shapes begin');
 }
 
 function readPoint(value: unknown, what: string): Vector3 {
@@ -82,9 +100,13 @@ export class HumanModel {
   private readonly unseen = new MeshBasicMaterial({ colorWrite: false, depthWrite: false });
   private readonly inverse = new Quaternion();
 
+  /**
+   * @param detail which shape is drawn: 0 has every triangle, higher numbers have fewer
+   */
   constructor(
     files: HumanFiles,
     private readonly material: Material,
+    detail = 0,
   ) {
     const found = new Map<string, SkinnedMesh>();
     files.scene.updateMatrixWorld(true);
@@ -116,6 +138,7 @@ export class HumanModel {
     this.root.add(hips);
     for (const mesh of [head, body]) {
       mesh.geometry = mesh.geometry.clone();
+      this.chooseShapes(mesh, detail);
       mesh.material = material;
       mesh.castShadow = true;
       mesh.receiveShadow = true;
@@ -124,6 +147,18 @@ export class HumanModel {
       this.root.add(mesh);
       mesh.bind(shared, new Matrix4());
     }
+  }
+
+  /** A shadow only shows the outline, so it is cast by a far simpler shape than the one in view. */
+  private chooseShapes(mesh: SkinnedMesh, detail: number): void {
+    const { geometry } = mesh;
+    const levels = readLevels(geometry);
+    const last = levels.length - 1;
+    const seen = levels[Math.min(detail, last)];
+    const shadow = levels[Math.min(Math.max(detail, SHADOW_DETAIL), last)];
+    geometry.setDrawRange(seen.start, seen.count);
+    mesh.onBeforeShadow = () => geometry.setDrawRange(shadow.start, shadow.count);
+    mesh.onAfterShadow = () => geometry.setDrawRange(seen.start, seen.count);
   }
 
   /** Hides the head from the viewer who looks out of it. */

@@ -84,6 +84,7 @@ function generate(seed: string): void {
     waterLevels: landscape.waterLevels,
     siteMap: landscape.siteMap,
     tops: landscape.tops,
+    obstacles: Float32Array.from(landscape.obstacles),
     trees: landscape.trees,
     lampLight: landscape.lampLight,
     generationMilliseconds: performance.now() - started,
@@ -104,6 +105,7 @@ function generate(seed: string): void {
     data.waterLevels.buffer,
     data.siteMap.buffer,
     data.tops.buffer,
+    data.obstacles.buffer,
     data.trees.buffer,
     data.lampLight.levels.buffer,
   ]);
@@ -165,6 +167,7 @@ function updateEnvironment(request: EnvironmentRequest): void {
 self.onmessage = (event: MessageEvent<WorldRequest>): void => {
   try {
     if (event.data.type === 'generate') generate(event.data.seed);
+    else if (event.data.type === 'restore') ({ heights, obstacles } = event.data);
     else updateEnvironment(event.data);
   } catch (error) {
     reply({ type: 'error', message: error instanceof Error ? error.message : String(error) });

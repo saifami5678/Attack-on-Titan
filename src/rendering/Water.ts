@@ -19,6 +19,7 @@ import { WAVE_RANGE, WAVE_TEXTURE_SIZE } from '../world/WaveTexture';
 import { TOPS_RANGE } from '../world/landscape/SiteMaps';
 import { CLOUD_VIEW_FUNCTIONS, type Clouds } from './Clouds';
 import type { QualityPreset } from './QualityPresets';
+import type { WallHorizon } from './WallHorizon';
 import {
   AERIAL_FUNCTIONS,
   CLOUD_FUNCTIONS,
@@ -308,9 +309,22 @@ export class Water {
       geometry.setAttribute('aCurrent', new BufferAttribute(piece.currents, 2));
       geometry.setIndex(new BufferAttribute(piece.indices, 1));
       geometry.computeBoundingSphere();
+      geometry.computeBoundingBox();
       const mesh = new Mesh(geometry, this.material);
       mesh.name = 'Water';
       this.group.add(mesh);
+    }
+  }
+
+  /** Leaves out water that the great wall hides. Call when the viewer has moved. */
+  hideBehind(horizon: WallHorizon): void {
+    for (const mesh of this.group.children) {
+      if (!(mesh instanceof Mesh)) continue;
+      const box = (mesh.geometry as BufferGeometry).boundingBox;
+      if (!box) continue;
+      const { min, max } = box;
+      const radius = Math.hypot(max.x - min.x, max.z - min.z) / 2;
+      mesh.visible = !horizon.hides((min.x + max.x) / 2, (min.z + max.z) / 2, radius, max.y);
     }
   }
 

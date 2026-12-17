@@ -26,6 +26,7 @@ import {
   treeWidth,
   type TreeUniforms,
 } from './TreeMaterial';
+import type { WallHorizon } from './WallHorizon';
 import type { WorldUniforms } from './WorldShading';
 
 /** Choose the trees again when the camera has moved or turned more than this. */
@@ -115,7 +116,7 @@ export class Forest {
     this.impostors.prepare(renderer);
   }
 
-  update(camera: Camera, viewer: Vector3, zoom: number): void {
+  update(camera: Camera, viewer: Vector3, zoom: number, horizon: WallHorizon): void {
     const turned = Math.abs(this.lastRotation.dot(camera.quaternion));
     if (
       this.lastPosition.distanceToSquared(viewer) < MOVE_LIMIT * MOVE_LIMIT &&
@@ -129,7 +130,7 @@ export class Forest {
     this.lastZoom = zoom;
     this.own.uTreeFade.value.z = zoom;
 
-    this.impostors.update(camera, viewer);
+    this.impostors.update(camera, viewer, horizon);
     this.viewProjection.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
     this.frustum.setFromProjectionMatrix(this.viewProjection);
     for (const mesh of [...this.detailed, ...this.simple]) mesh.count = 0;
@@ -147,6 +148,7 @@ export class Forest {
       this.sphere.center.set(trees[o], trees[o + 1] + 9 * size, trees[o + 2]);
       // The margin keeps shadows of trees just outside the picture.
       this.sphere.radius = 11 * size + (flat < shadowRange ? 14 : 0);
+      if (horizon.hides(trees[o], trees[o + 2], 8 * size, trees[o + 1] + 24 * size)) return;
       if (this.frustum.intersectsSphere(this.sphere)) visible.push({ tree, distance });
     });
     // Nearest first: whatever they hide then costs nothing to draw.

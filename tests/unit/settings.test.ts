@@ -8,6 +8,8 @@ import {
 import { EventBus } from '../../src/core/EventBus';
 import { AdaptiveResolution } from '../../src/rendering/AdaptiveResolution';
 import { MemoryBackend, SaveManager } from '../../src/storage/SaveManager';
+import { WorldStore } from '../../src/storage/WorldStore';
+import type { WorldData } from '../../src/workers/protocol';
 import { compassName, fromRegionLocal, regionAddressAt, toRegionLocal } from '../../src/world/WorldCoordinates';
 
 describe('settings', () => {
@@ -77,6 +79,30 @@ describe('settings', () => {
   });
 });
 
+describe('the kept world', () => {
+  const world = (seed: string): WorldData => ({ seed, heights: new Float32Array([1, 2, 3]) }) as unknown as WorldData;
+
+  it('comes back only for the same seed and the same code', async () => {
+    const storage = new MemoryBackend();
+    const store = new WorldStore(storage, 'v1');
+    expect(await store.load('A')).toBeNull();
+    await store.save(world('A'));
+    expect((await store.load('A'))?.heights).toEqual(new Float32Array([1, 2, 3]));
+    expect(await store.load('B')).toBeNull();
+    expect(await new WorldStore(storage, 'v2').load('A')).toBeNull();
+  });
+
+  it('does not stop the game when the storage fails', async () => {
+    const note = vi.spyOn(console, 'info').mockImplementation(() => {});
+    const broken = { get: () => Promise.reject(new Error('no')), set: () => Promise.reject(new Error('full')) };
+    const store = new WorldStore(broken, 'v1');
+    await store.save(world('A'));
+    expect(await store.load('A')).toBeNull();
+    expect(note).toHaveBeenCalledTimes(2);
+    note.mockRestore();
+  });
+});
+
 describe('automatic sharpness', () => {
   /** Pretends to be a graphics chip that needs the given time for a full-size picture. */
   const run = (adaptive: AdaptiveResolution, fullSizeMilliseconds: number, seconds: number): number => {
@@ -107,6 +133,15 @@ describe('automatic sharpness', () => {
     expect(adaptive.factor).toBe(AdaptiveResolution.MINIMUM);
     run(adaptive, 9, 60);
     expect(adaptive.factor).toBe(1);
+  });
+
+  it('allows twice the graphics work at 30 pictures per second', () => {
+    const adaptive = new AdaptiveResolution();
+    adaptive.budget = 1000 / 30;
+    expect(run(adaptive, 27, 30)).toBe(0);
+    run(adaptive, 45, 20);
+    expect(adaptive.factor).toBeLessThan(1);
+    expect(45 * adaptive.factor ** 2).toBeLessThan(33.4);
   });
 
   it('recovers even though a lightly loaded chip slows itself down', () => {

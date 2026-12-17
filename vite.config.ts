@@ -1,7 +1,12 @@
 import { defineConfig } from 'vitest/config';
+// @ts-expect-error -- plain JavaScript, which comes without type descriptions
+import { worldVersion } from './tools/world-version.mjs';
 
 export default defineConfig({
+  define: { __WORLD_VERSION__: JSON.stringify(worldVersion()) },
   server: { port: 5173, strictPort: false },
+  // The same address as during development, because browsers keep settings per address.
+  preview: { port: 5173, strictPort: false },
   worker: { format: 'es' },
   build: {
     target: 'es2022',

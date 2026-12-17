@@ -24,6 +24,7 @@ import type { QualityPreset } from './QualityPresets';
 import { createStructureMaterial, type StructureUniforms } from './StructureMaterial';
 import type { MaterialTextures } from './TerrainMaterial';
 import { TownClock } from './TownClock';
+import type { WallHorizon } from './WallHorizon';
 import type { WorldUniforms } from './WorldShading';
 
 /** Choose the shapes again when the camera has moved or turned more than this. */
@@ -142,7 +143,14 @@ export class Structures {
   }
 
   /** @param litWindows share of windows with a light behind them */
-  update(camera: Camera, viewer: Vector3, zoom: number, litWindows: number, hourOfDay: number): void {
+  update(
+    camera: Camera,
+    viewer: Vector3,
+    zoom: number,
+    litWindows: number,
+    hourOfDay: number,
+    horizon: WallHorizon,
+  ): void {
     this.own.uLitWindows.value = litWindows;
     this.clock.update(hourOfDay);
     const turned = Math.abs(this.lastRotation.dot(camera.quaternion));
@@ -158,8 +166,8 @@ export class Structures {
     this.lastZoom = zoom;
     this.viewProjection.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
     this.frustum.setFromProjectionMatrix(this.viewProjection);
-    this.houses.update(this.frustum, viewer, zoom, this.preset.shadowRange);
-    this.props.update(this.frustum, viewer, zoom, this.preset.shadowRange * 0.3);
+    this.houses.update(this.frustum, viewer, zoom, this.preset.shadowRange, horizon);
+    this.props.update(this.frustum, viewer, zoom, this.preset.shadowRange * 0.3, horizon);
     for (const { near, far, centre, radius } of this.landmarks) {
       const distance = (centre.distanceTo(viewer) - radius) * zoom;
       const isNear = distance < this.preset.landmarkDistance;

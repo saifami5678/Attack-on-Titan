@@ -1,9 +1,11 @@
 import { Matrix4, Vector3, type BufferGeometry } from 'three';
 import {
+  BARN,
   FOUNDATION_DEPTH,
   GROUND_FLOOR_HEIGHT,
   HOUSE_TYPES,
   UPPER_FLOOR_HEIGHT,
+  frontBays,
   wallHeightOf,
   type HouseType,
 } from '../landscape/HouseTypes';
@@ -14,7 +16,6 @@ import { SURFACE, ShapeBuilder, TONE, type Look, type Opening } from './ShapeBui
 export type HouseLevel = 0 | 1 | 2;
 export const HOUSE_LEVELS = 3;
 
-const BARN = 8;
 const COTTAGE = 6;
 /** Metres the roof reaches past the walls. */
 export const EAVES = 0.45;
@@ -85,7 +86,7 @@ function planFacades(type: HouseType, index: number): Facade[] {
       const facesStreet = side === 0;
       const isFlank = side === 1 || side === 3;
       const bays = Math.max(1, Math.round(width / (isBarn ? 5 : 2.35)));
-      const doorBay = facesStreet && isGroundFloor ? Math.floor(bays / 2) : -1;
+      const doorBay = facesStreet && isGroundFloor ? frontBays(index).doorBay : -1;
       for (let bay = 0; bay < bays; bay += 1) {
         const middle = left + ((bay + 0.5) / bays) * width;
         const light = random.next();

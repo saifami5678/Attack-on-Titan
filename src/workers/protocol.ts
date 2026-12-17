@@ -18,7 +18,14 @@ export interface EnvironmentRequest {
   moonLit: number;
 }
 
-export type WorldRequest = GenerateRequest | EnvironmentRequest;
+/** Gives the worker the land of a world that was kept from an earlier visit. */
+export interface RestoreRequest {
+  type: 'restore';
+  heights: Float32Array<ArrayBuffer>;
+  obstacles: Float32Array<ArrayBuffer>;
+}
+
+export type WorldRequest = GenerateRequest | RestoreRequest | EnvironmentRequest;
 
 export interface WorldData {
   seed: string;
@@ -44,6 +51,8 @@ export interface WorldData {
   siteMap: Uint8Array<ArrayBuffer>;
   /** Heights of walls, houses and treetops above the ground; see SiteMaps.ts. */
   tops: Uint8Array<ArrayBuffer>;
+  /** Heights that throw shadows: land, walls and houses; see SiteMaps.ts. */
+  obstacles: Float32Array<ArrayBuffer>;
   /** TREE_STRIDE numbers per tree; see ForestPlacement.ts. */
   trees: Float32Array<ArrayBuffer>;
   /** How brightly street lamps light each spot of the town; see LampLight.ts. */
@@ -73,25 +82,14 @@ export type WorldResponse =
   | { type: 'environment'; data: EnvironmentData }
   | { type: 'error'; message: string };
 
-export interface TextureRequest {
-  /** Folder that holds the textures. */
-  baseUrl: string;
-  names: string[];
-  size: number;
-}
-
-/** A set of photographed materials packed into two layered images. */
-export interface MaterialTextureData {
+/** Asks for packed pictures (see Bc7.ts) to be unpacked: several of the same size, one after another. */
+export interface UnpackRequest {
+  bytes: Uint8Array<ArrayBuffer>;
+  /** Pixels per side. */
   size: number;
   layers: number;
-  /** Red, green, blue = colour; alpha = height. */
-  colour: Uint8Array<ArrayBuffer>;
-  /** Red, green = bump direction; blue = roughness; alpha = crevice shading. */
-  detail: Uint8Array<ArrayBuffer>;
-  /** Average linear colour of each layer, three numbers per layer. */
-  averages: number[];
 }
 
-export type TextureResponse =
-  | { type: 'textures'; data: MaterialTextureData }
+export type UnpackResponse =
+  | { type: 'unpacked'; pixels: Uint8Array<ArrayBuffer> }
   | { type: 'error'; message: string };

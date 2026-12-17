@@ -54,6 +54,7 @@ export function readClothing(path) {
   const hidden = new Set();
   let section = '';
   let depth = 50;
+  let shape = null;
   for (const line of readFileSync(path, 'utf8').split('\n')) {
     const text = line.trim();
     if (text === '' || text.startsWith('#')) continue;
@@ -62,6 +63,8 @@ export function readClothing(path) {
       scales['xyz'.indexOf(words[0][0])] = words.slice(1).map(Number);
     } else if (words[0] === 'z_depth') {
       depth = Number(words[1]);
+    } else if (words[0] === 'obj_file') {
+      shape = words[1];
     } else if (words[0] === 'verts') {
       section = 'verts';
     } else if (words[0] === 'delete_verts') {
@@ -82,7 +85,7 @@ export function readClothing(path) {
       }
     }
   }
-  return { scales, bindings, hidden, depth };
+  return { scales, bindings, hidden, depth, shape };
 }
 
 /** Where the points of a piece of clothing end up on this particular body. */

@@ -156,11 +156,19 @@ vec3 applyAerialPerspective( vec3 colour, vec3 worldPosition ) {
 }
 `;
 
-/** How much sunlight gets past mountains and clouds. Needs CLOUD_FUNCTIONS first. */
-export const SUNLIGHT_FUNCTIONS = /* glsl */ `
+/** How much sunlight clouds let through. Needs CLOUD_FUNCTIONS first. */
+const CLOUD_SHADE_FUNCTIONS = /* glsl */ `
+uniform vec3 uLightDirection;
+
+float cloudsLetThrough( vec3 worldPosition ) {
+	vec2 cloudPoint = worldPosition.xz + uLightDirection.xz / max( uLightDirection.y, 0.12 ) * ( CLOUD_ALTITUDE - worldPosition.y );
+	return 1.0 - 0.7 * smoothstep( 0.3, 0.8, cloudCoverage( cloudPoint, 3.0 ) );
+}
+`;
+
+const sunlightFunctions = (clouds: string): string => /* glsl */ `
 uniform sampler2D uTerrainShadow;
 uniform float uTerrainShadowBlend;
-uniform vec3 uLightDirection;
 
 // "raised" is 0 for the ground, which walls and houses can shade, and 1 for rooftops and treetops.
 float sunlightReaching( vec3 worldPosition, float raised ) {
@@ -171,11 +179,12 @@ float sunlightReaching( vec3 worldPosition, float raised ) {
 	float lit = mix( blended.x, blended.y, raised );
 	vec2 inside = smoothstep( vec2( 0.0 ), vec2( 0.02 ), regionUv ) * smoothstep( vec2( 0.0 ), vec2( 0.02 ), 1.0 - regionUv );
 	lit = mix( 1.0, lit, inside.x * inside.y );
-	vec2 cloudPoint = worldPosition.xz + uLightDirection.xz / max( uLightDirection.y, 0.12 ) * ( CLOUD_ALTITUDE - worldPosition.y );
-	float cloud = smoothstep( 0.3, 0.8, cloudCoverage( cloudPoint, 3.0 ) );
-	return lit * ( 1.0 - cloud * 0.7 );
+	return lit * ${clouds};
 }
 `;
+
+/** How much sunlight gets past mountains and clouds. Needs CLOUD_FUNCTIONS first. */
+export const SUNLIGHT_FUNCTIONS = CLOUD_SHADE_FUNCTIONS + sunlightFunctions('cloudsLetThrough( worldPosition )');
 
 /** Warm light from street lamps, 0 by day. Returns light to multiply with a surface's colour. */
 export const LAMP_FUNCTIONS = /* glsl */ `
@@ -269,7 +278,17 @@ export interface WorldShadingOptions {
   sunlightFromVertex?: string;
   /** GLSL for the amount of sunlight arriving, 0 to 1. Replaces the usual calculation. */
   sunlight?: string;
+  /**
+   * Work out haze and cloud shadows at the corners of triangles instead of for every pixel.
+   * Both change slowly across the land, so it looks the same but costs far less.
+   */
+  airFromVertex?: boolean;
 }
+
+const AIR_VARYINGS = /* glsl */ `
+varying vec3 vAirSurvives;
+varying vec3 vAirAdded;
+varying float vCloudLight;`;
 
 function replaceOnce(source: string, search: string, replacement: string): string {
   const first = source.indexOf(search);
@@ -289,11 +308,16 @@ export function applyWorldShading(
   options: WorldShadingOptions = {},
 ): void {
   Object.assign(shader.uniforms, uniforms);
+  const airFromVertex = options.airFromVertex ?? false;
 
   shader.vertexShader = replaceOnce(
     shader.vertexShader,
     '#include <common>',
-    '#include <common>\nvarying vec3 vWorldPoint;',
+    `#include <common>\nvarying vec3 vWorldPoint;${
+      airFromVertex
+        ? `\n${AIR_VARYINGS}\nuniform sampler2D uNoise;\n${SKY_FUNCTIONS}${CLOUD_FUNCTIONS}${AERIAL_FUNCTIONS}${CLOUD_SHADE_FUNCTIONS}`
+        : ''
+    }`,
   );
   shader.vertexShader = replaceOnce(
     shader.vertexShader,
@@ -304,7 +328,13 @@ export function applyWorldShading(
 		#ifdef USE_INSTANCING
 			worldPoint = instanceMatrix * worldPoint;
 		#endif
-		vWorldPoint = ( modelMatrix * worldPoint ).xyz;
+		vWorldPoint = ( modelMatrix * worldPoint ).xyz;${
+      airFromVertex
+        ? `
+		aerialParts( vWorldPoint, vAirSurvives, vAirAdded );
+		vCloudLight = cloudsLetThrough( vWorldPoint );`
+        : ''
+    }
 	}`,
   );
 
@@ -318,7 +348,7 @@ uniform vec3 uLightColour;
 ${SKY_FUNCTIONS}
 ${CLOUD_FUNCTIONS}
 ${AERIAL_FUNCTIONS}
-${SUNLIGHT_FUNCTIONS}
+${airFromVertex ? `${AIR_VARYINGS}\nuniform vec3 uLightDirection;\n${sunlightFunctions('vCloudLight')}` : SUNLIGHT_FUNCTIONS}
 ${GROUND_FUNCTIONS}
 ${LAMP_FUNCTIONS}
 ${options.fragmentFunctions ?? ''}`,
@@ -342,7 +372,9 @@ ${options.fragmentFunctions ?? ''}`,
     '#include <fog_fragment>',
     options.sunlightFromVertex
       ? ''
-      : 'gl_FragColor.rgb = applyAerialPerspective( gl_FragColor.rgb, vWorldPoint );',
+      : airFromVertex
+        ? 'gl_FragColor.rgb = gl_FragColor.rgb * vAirSurvives + vAirAdded;'
+        : 'gl_FragColor.rgb = applyAerialPerspective( gl_FragColor.rgb, vWorldPoint );',
   );
 }
 

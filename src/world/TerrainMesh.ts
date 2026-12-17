@@ -7,6 +7,7 @@ import {
   Vector3,
   type Material,
 } from 'three';
+import type { WallHorizon } from '../rendering/WallHorizon';
 import type { WorldData } from '../workers/protocol';
 import { CHUNK_VERTICES, LOD_STRIDES, buildChunkIndices } from './TerrainGeometry';
 import { CELL_SIZE, CELLS_PER_REGION, REGION_SIZE } from './WorldCoordinates';
@@ -92,6 +93,14 @@ export class TerrainMesh {
     }
     const centre = low.clone().add(high).multiplyScalar(0.5);
     return new Sphere(centre, centre.distanceTo(high));
+  }
+
+  /** Leaves out land that the great wall hides. Call when the viewer has moved. */
+  hideBehind(horizon: WallHorizon): void {
+    const reach = CELL_SIZE * Math.SQRT1_2;
+    for (const { mesh, high } of this.chunks) {
+      mesh.visible = !horizon.hides(mesh.position.x, mesh.position.z, reach, high);
+    }
   }
 
   setMaterials(material: Material, distantMaterial: Material): void {

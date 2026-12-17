@@ -2,6 +2,7 @@ import './ui/styles.css';
 import { Configuration } from './core/Configuration';
 import { Engine } from './core/Engine';
 import { IndexedDbBackend, MemoryBackend, SaveManager, type StorageBackend } from './storage/SaveManager';
+import { WorldStore } from './storage/WorldStore';
 import { HUD } from './ui/HUD';
 import { MainMenu } from './ui/MainMenu';
 import { element, setText } from './ui/dom';
@@ -73,14 +74,15 @@ async function main(): Promise<void> {
   const overlay = findElement('interface', HTMLElement);
   const loading = new LoadingScreen(findElement('loading', HTMLElement));
   try {
-    const saves = new SaveManager(await openStorage(), (error) =>
+    const storage = await openStorage();
+    const saves = new SaveManager(storage, (error) =>
       console.error('Settings could not be saved:', error),
     );
     const configuration = new Configuration(await saves.loadSettings());
     configuration.onChange((settings) => saves.scheduleSettingsSave(settings));
     window.addEventListener('pagehide', () => void saves.flush());
 
-    const engine = new Engine(canvas, configuration);
+    const engine = new Engine(canvas, configuration, new WorldStore(storage, __WORLD_VERSION__));
     engine.events.on('buildProgress', ({ fraction, stage }) => loading.show(fraction, stage));
     engine.events.on('worldReady', () => loading.hide());
     engine.events.on('failed', (message) => loading.fail(message));

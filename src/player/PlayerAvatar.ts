@@ -87,7 +87,7 @@ export class PlayerAvatar {
     const files = await loadHuman(character, preset.personTextureSize, preset.anisotropy);
     const uniforms = createHumanUniforms();
     const material = createHumanMaterial(worldUniforms, uniforms, files.colour, files.detail);
-    const model = new HumanModel(files, material);
+    const model = new HumanModel(files, material, preset.personDetail);
     const textures = [files.colour, files.detail];
     return new PlayerAvatar(character, { model, material, uniforms, textures }, surroundings);
   }

@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { FIXED_STEP_SECONDS, GameLoop, StepAccumulator } from '../../src/core/GameLoop';
+import { FIXED_STEP_SECONDS, GameLoop, StepAccumulator, frameSpacing } from '../../src/core/GameLoop';
 import { moonDirection, moonIllumination, sunDirection } from '../../src/simulation/Celestial';
 import { SECONDS_PER_DAY, SimulationClock } from '../../src/simulation/SimulationClock';
 import { SimulationManager } from '../../src/simulation/SimulationManager';
@@ -123,8 +123,10 @@ describe('GameLoop', () => {
     const rare = framesIn(3);
     expect(rare).toBeGreaterThanOrEqual(5);
     expect(rare).toBeLessThanOrEqual(6);
-    loop.minimumFrameSeconds = 0;
+    loop.minimumFrameSeconds = frameSpacing(60);
     expect(framesIn(3)).toBe(180);
+    loop.minimumFrameSeconds = frameSpacing(30);
+    expect(framesIn(3)).toBe(90);
     expect(onError).not.toHaveBeenCalled();
   });
 });

@@ -1,9 +1,6 @@
 import type {
   EnvironmentData,
   EnvironmentRequest,
-  MaterialTextureData,
-  TextureRequest,
-  TextureResponse,
   WorldData,
   WorldRequest,
   WorldResponse,
@@ -40,6 +37,15 @@ export class WorldWorkerClient {
       this.pendingWorld = { resolve, reject };
       this.send({ type: 'generate', seed });
     });
+  }
+
+  /** Continues with a world that was kept from an earlier visit. */
+  restore({ heights, obstacles }: WorldData): void {
+    const copies = { heights: heights.slice(), obstacles: obstacles.slice() };
+    this.worker.postMessage({ type: 'restore', ...copies } satisfies WorldRequest, [
+      copies.heights.buffer,
+      copies.obstacles.buffer,
+    ]);
   }
 
   updateEnvironment(request: Omit<EnvironmentRequest, 'type'>): Promise<EnvironmentData> {
@@ -81,23 +87,4 @@ export class WorldWorkerClient {
     environment?.reject(error);
     if (!world && !environment) console.error(error);
   }
-}
-
-/** Loads and packs material photos in a temporary worker, which closes afterwards to free memory. */
-export function loadMaterialTextures(request: TextureRequest): Promise<MaterialTextureData> {
-  return new Promise((resolve, reject) => {
-    const worker = new Worker(new URL('../workers/textures.worker.ts', import.meta.url), {
-      type: 'module',
-    });
-    worker.onmessage = (event: MessageEvent<TextureResponse>) => {
-      worker.terminate();
-      if (event.data.type === 'textures') resolve(event.data.data);
-      else reject(new Error(event.data.message));
-    };
-    worker.onerror = (event) => {
-      worker.terminate();
-      reject(new Error(`Loading the material textures failed: ${event.message || 'unknown reason'}`));
-    };
-    worker.postMessage(request);
-  });
 }

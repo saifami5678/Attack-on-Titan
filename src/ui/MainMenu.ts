@@ -1,4 +1,5 @@
 import {
+  FRAME_LIMITS,
   QUALITY_LEVELS,
   SETTING_RANGES,
   MAX_SEED_LENGTH,
@@ -112,6 +113,17 @@ export class MainMenu {
       if (changed.has('quality')) group.set(settings.quality);
     });
     this.describeQuality(configuration.settings.quality);
+    const pace = segments({
+      label: 'Pictures per second',
+      name: 'frame-limit',
+      choices: [
+        { value: 'auto', label: 'Automatic' },
+        ...FRAME_LIMITS.map((limit) => ({ value: String(limit), label: String(limit) })),
+      ],
+      value: String(configuration.settings.frameLimit ?? 'auto'),
+      onChoose: (value) =>
+        configuration.update({ frameLimit: FRAME_LIMITS.find((limit) => String(limit) === value) ?? null }),
+    });
     const automatic = checkbox(
       'Soften the picture slightly when needed to keep movement smooth',
       this.configuration.settings.automaticSharpness,
@@ -123,6 +135,12 @@ export class MainMenu {
       element('h2', '', 'Graphics'),
       group.root,
       this.qualityNote,
+      pace.root,
+      element(
+        'p',
+        'menu-note',
+        'More pictures look smoother but heat up the computer. A tablet without a fan then slows down, so 30 stays steadier there.',
+      ),
       automatic,
     );
   }

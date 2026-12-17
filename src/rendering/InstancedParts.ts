@@ -9,6 +9,7 @@ import {
   type Material,
   type Matrix4,
 } from 'three';
+import type { WallHorizon } from './WallHorizon';
 
 /** One thing that is repeated many times, with simpler shapes for further away. */
 export interface PartKind {
@@ -31,6 +32,7 @@ export class InstancedParts {
   private readonly meshes: InstancedMesh[][];
   private readonly centres: Vector3[];
   private readonly radii: number[];
+  private readonly tops: number[];
   private readonly sphere = new Sphere();
   private shown = 0;
 
@@ -57,10 +59,16 @@ export class InstancedParts {
     );
     this.centres = [];
     this.radii = [];
+    this.tops = [];
+    const corner = new Vector3();
     for (const { kind, matrix } of parts) {
-      const sphere = kinds[kind].levels[0].geometry.boundingSphere ?? new Sphere(new Vector3(), 1);
+      const { geometry } = kinds[kind].levels[0];
+      const sphere = geometry.boundingSphere ?? new Sphere(new Vector3(), 1);
+      if (!geometry.boundingBox) geometry.computeBoundingBox();
       this.centres.push(sphere.center.clone().applyMatrix4(matrix));
       this.radii.push(sphere.radius);
+      // Things people built stand upright, so the top of the shape is the top of the thing.
+      this.tops.push(corner.copy(geometry.boundingBox?.max ?? sphere.center).applyMatrix4(matrix).y);
     }
   }
 
@@ -69,7 +77,7 @@ export class InstancedParts {
   }
 
   /** @param shadowRange things this close also cast shadows into the picture from just outside it */
-  update(frustum: Frustum, viewer: Vector3, zoom: number, shadowRange: number): void {
+  update(frustum: Frustum, viewer: Vector3, zoom: number, shadowRange: number, horizon: WallHorizon): void {
     for (const levels of this.meshes) for (const mesh of levels) mesh.count = 0;
     this.shown = 0;
     for (let i = 0; i < this.parts.length; i += 1) {
@@ -82,6 +90,7 @@ export class InstancedParts {
       this.sphere.center.copy(centre);
       this.sphere.radius = this.radii[i] + (away < shadowRange * 1.6 ? this.radii[i] * 1.5 : 0);
       if (!frustum.intersectsSphere(this.sphere)) continue;
+      if (horizon.hides(centre.x, centre.z, this.radii[i], this.tops[i])) continue;
       const mesh = this.meshes[kind][level];
       mesh.setMatrixAt(mesh.count, matrix);
       mesh.count += 1;

@@ -33,6 +33,7 @@ import {
   SUNLIGHT_FUNCTIONS,
   type WorldUniforms,
 } from './WorldShading';
+import type { WallHorizon } from './WallHorizon';
 
 /** Views around each tree, and views from level to steeply above. */
 const TURNS = 8;
@@ -172,6 +173,9 @@ interface TreeChunk {
   mesh: Mesh<InstancedBufferGeometry, ShaderMaterial>;
   sphere: Sphere;
   count: number;
+  /** Metres from the middle to the furthest tree, and the height of the highest treetop. */
+  flatRadius: number;
+  top: number;
 }
 
 /**
@@ -275,7 +279,8 @@ export class TreeImpostors {
       mesh.frustumCulled = false;
       mesh.visible = false;
       this.group.add(mesh);
-      this.chunks.push({ mesh, sphere, count: list.length });
+      const flatRadius = Math.hypot(high.x - low.x, high.z - low.z) / 2 + 8;
+      this.chunks.push({ mesh, sphere, count: list.length, flatRadius, top: high.y });
     }
   }
 
@@ -337,13 +342,14 @@ export class TreeImpostors {
     material.dispose();
   }
 
-  update(camera: Camera, viewer: Vector3): void {
+  update(camera: Camera, viewer: Vector3, horizon: WallHorizon): void {
     this.viewProjection.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
     this.frustum.setFromProjectionMatrix(this.viewProjection);
     const reach = this.preset.treeDistance;
-    for (const { mesh, sphere, count } of this.chunks) {
+    for (const { mesh, sphere, count, flatRadius, top } of this.chunks) {
       const distance = Math.max(0, this.nearest.copy(sphere.center).distanceTo(viewer) - sphere.radius);
       mesh.visible = distance < reach && this.frustum.intersectsSphere(sphere);
+      if (mesh.visible && horizon.hides(sphere.center.x, sphere.center.z, flatRadius, top)) mesh.visible = false;
       if (!mesh.visible) continue;
       const t = Math.min(1, Math.max(0, (distance / reach - 0.3) / 0.55));
       const keep = 1 - 0.6 * t * t * (3 - 2 * t);

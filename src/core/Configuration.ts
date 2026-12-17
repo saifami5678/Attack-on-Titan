@@ -13,6 +13,10 @@ export type QualityLevel = (typeof QUALITY_LEVELS)[number];
 export const VIEWS = ['third', 'first'] as const;
 export type View = (typeof VIEWS)[number];
 
+/** Pictures per second to draw at most. */
+export const FRAME_LIMITS = [30, 60] as const;
+export type FrameLimit = (typeof FRAME_LIMITS)[number];
+
 /** Increase this when the meaning of a saved setting changes, and adapt `upgradeSettings`. */
 const SETTINGS_VERSION = 2;
 
@@ -30,6 +34,8 @@ export interface GameSettings {
   renderScale: number | null;
   /** Lower the resolution a little whenever the graphics chip cannot keep up. */
   automaticSharpness: boolean;
+  /** Most pictures to draw per second. Null = use the preset's value. */
+  frameLimit: FrameLimit | null;
   fieldOfView: number;
   mouseSensitivity: number;
   invertMouseY: boolean;
@@ -63,6 +69,7 @@ export const DEFAULT_SETTINGS: Readonly<GameSettings> = Object.freeze({
   quality: 'performance',
   renderScale: null,
   automaticSharpness: true,
+  frameLimit: null,
   fieldOfView: 70,
   mouseSensitivity: 1,
   invertMouseY: false,
@@ -156,6 +163,7 @@ export function sanitizeSettings(input: unknown): GameSettings {
     renderScale:
       typeof raw.renderScale === 'number' ? readNumber(raw.renderScale, 1, r.renderScale) : null,
     automaticSharpness: readBoolean(raw.automaticSharpness, d.automaticSharpness),
+    frameLimit: FRAME_LIMITS.find((limit) => limit === raw.frameLimit) ?? null,
     fieldOfView: readNumber(raw.fieldOfView, d.fieldOfView, r.fieldOfView),
     mouseSensitivity: readNumber(raw.mouseSensitivity, d.mouseSensitivity, r.mouseSensitivity),
     invertMouseY: readBoolean(raw.invertMouseY, d.invertMouseY),

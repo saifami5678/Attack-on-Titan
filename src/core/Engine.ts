@@ -13,6 +13,7 @@ import { AdaptiveResolution } from '../rendering/AdaptiveResolution';
 import { CameraRig } from '../rendering/Camera';
 import { QUALITY_PRESETS, type QualityPreset } from '../rendering/QualityPresets';
 import { Renderer, type RenderStatistics } from '../rendering/Renderer';
+import type { WorldStore } from '../storage/WorldStore';
 import { SimulationClock } from '../simulation/SimulationClock';
 import { SimulationManager } from '../simulation/SimulationManager';
 import { regionAddressAt, type RegionAddress } from '../world/WorldCoordinates';
@@ -25,7 +26,7 @@ import {
   type GameSettings,
 } from './Configuration';
 import { EventBus } from './EventBus';
-import { GameLoop } from './GameLoop';
+import { GameLoop, frameSpacing } from './GameLoop';
 import { inspectAlong, type InspectionReport } from './Inspector';
 
 export type AppMode = 'menu' | 'play' | 'observe';
@@ -127,6 +128,7 @@ export class Engine {
   constructor(
     canvas: HTMLCanvasElement,
     private readonly configuration: Configuration,
+    worlds: WorldStore | null = null,
   ) {
     const { settings } = configuration;
     this.clock = new SimulationClock({
@@ -136,7 +138,7 @@ export class Engine {
       timeScale: settings.timeScale,
     });
     this.simulation = new SimulationManager(this.clock);
-    this.world = new WorldManager(this.clock, (error) => this.fail(error));
+    this.world = new WorldManager(this.clock, (error) => this.fail(error), worlds);
     this.simulation.addSystem(this.world);
     this.sound = new SoundSystem(configuration, this.world);
     this.body = new Embodiment(this.world, this.sound);
@@ -145,7 +147,7 @@ export class Engine {
       this.fail(new Error('The graphics chip was reset. Please reload the page.')),
     );
     this.chipName = this.renderer.graphicsChip;
-    this.applyRenderSize();
+    this.world.chipReadsPackedPictures = this.renderer.webgl.extensions.has('EXT_texture_compression_bptc');
 
     this.input = new InputManager(
       canvas,
@@ -157,6 +159,8 @@ export class Engine {
       frameUpdate: (seconds, blend) => this.frameUpdate(seconds, blend),
       onError: (error) => this.fail(error),
     });
+    this.applyRenderSize();
+    this.pacePictures();
 
     configuration.onChange((next, changed) => this.applySettings(next, changed));
     window.addEventListener('resize', () => {
@@ -359,6 +363,11 @@ export class Engine {
       this.sharpness.reset();
       this.applyRenderSize();
     }
+    if (changed.has('frameLimit')) {
+      this.pacePictures();
+      this.sharpness.reset();
+      this.applyRenderSize();
+    }
   }
 
   /** Changes wait for each other, so quick repeated clicks are applied in order. */
@@ -374,10 +383,12 @@ export class Engine {
       });
   }
 
-  /** Draws rarely while changes load behind the menu, and at full speed at any other time. */
+  /** Draws rarely while changes load behind the menu, and at the chosen frame rate at any other time. */
   private pacePictures(): void {
+    const limit = this.configuration.settings.frameLimit ?? this.preset.frameLimit;
     const waiting = this.changesWaiting > 0 && this.currentMode === 'menu';
-    this.loop.minimumFrameSeconds = waiting ? WAITING_FRAME_SECONDS : 0;
+    this.loop.minimumFrameSeconds = waiting ? WAITING_FRAME_SECONDS : frameSpacing(limit);
+    this.sharpness.budget = 1000 / limit;
   }
 
   private handleTap(action: TapAction): void {

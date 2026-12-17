@@ -43,6 +43,14 @@ export class StepAccumulator {
   }
 }
 
+/**
+ * The shortest time to leave between two pictures for a frame rate. Screens show a new
+ * picture only at fixed moments, so this allows for moments that come slightly early.
+ */
+export function frameSpacing(picturesPerSecond: number): number {
+  return picturesPerSecond >= 60 ? 0 : 1 / picturesPerSecond - 1 / 240;
+}
+
 export class GameLoop {
   /**
    * Shortest time between two drawn frames. Zero draws as often as possible; a longer

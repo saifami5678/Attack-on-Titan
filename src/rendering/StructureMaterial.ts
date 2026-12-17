@@ -112,6 +112,7 @@ export function createStructureMaterial(
   material.onBeforeCompile = (shader) => {
     applyWorldShading(shader, uniforms, {
       fragmentFunctions: `uniform vec3 uAmbientColour;\n${FRAGMENT_FUNCTIONS}`,
+      airFromVertex: !rich,
       // Rooftops stand above the shadows that houses throw on the ground.
       sunlight: 'sunlightReaching( vWorldPoint, smoothstep( 3.0, 8.0, vAboveGround.x ) )',
     });

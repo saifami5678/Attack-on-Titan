@@ -10,26 +10,23 @@ import { Clouds } from '../rendering/Clouds';
 import { Forest } from '../rendering/Forest';
 import { GrassField } from '../rendering/GrassField';
 import { Lighting } from '../rendering/Lighting';
+import { MaterialLibrary, type DownloadProgress } from '../rendering/MaterialLibrary';
 import type { QualityPreset } from '../rendering/QualityPresets';
 import { RockField, rockMatrix } from '../rendering/RockField';
 import { Sky } from '../rendering/Sky';
-import { STRUCTURE_COLOURS } from '../rendering/StructureMaterial';
 import { Structures } from '../rendering/Structures';
-import {
-  GROUND_COLOURS,
-  createMaterialTextures,
-  createTerrainMaterial,
-  type MaterialTextures,
-} from '../rendering/TerrainMaterial';
+import { createTerrainMaterial, type MaterialTextures } from '../rendering/TerrainMaterial';
 import { createWorldUniforms } from '../rendering/WorldShading';
 import { loadTreeTexture } from '../rendering/TreeTextures';
+import { WallHorizon } from '../rendering/WallHorizon';
 import { Water } from '../rendering/Water';
 import type { PhysicsManager } from '../physics/PhysicsManager';
 import { moonDirection, moonIllumination, sunDirection } from '../simulation/Celestial';
 import type { SimulationSystem } from '../simulation/SimulationManager';
 import { SECONDS_PER_DAY, type SimulationClock } from '../simulation/SimulationClock';
+import type { WorldStore } from '../storage/WorldStore';
 import type { WorldData } from '../workers/protocol';
-import { GROUND_LAYERS, classifyGround, type GroundKind, type SiteDetails } from './GroundRules';
+import { classifyGround, type GroundKind, type SiteDetails } from './GroundRules';
 import { smoothstep } from './Noise';
 import { createRockCollisionPoints } from './RockShapes';
 import { chooseStartingPlace, type StartingPlace } from './StartingPlace';
@@ -39,10 +36,9 @@ import { TreeIndex } from './TreeIndex';
 import { sampleWaterLevel } from './WaterGeometry';
 import { REGION_SIZE } from './WorldCoordinates';
 import { WorldTextures } from './WorldTextures';
-import { WorldWorkerClient, loadMaterialTextures } from './WorldWorkerClient';
+import { WorldWorkerClient } from './WorldWorkerClient';
 import type { LandscapePlan } from './landscape/Landscape';
 import { EDGE_RANGE, WET_RANGE } from './landscape/SiteMaps';
-import { STRUCTURE_LAYERS } from './structures/ShapeBuilder';
 import { collectSolids } from './structures/StructureSolids';
 
 /** Recalculate the sky when the sun has moved this far (about 0.4 degrees). */
@@ -72,6 +68,10 @@ export class WorldManager implements SimulationSystem {
   private readonly sky: Sky;
   private readonly worker = new WorldWorkerClient();
 
+  /** Set once the graphics chip is known; see MaterialLibrary. */
+  chipReadsPackedPictures = false;
+  private readonly materials = new MaterialLibrary(() => this.chipReadsPackedPictures);
+
   private data: WorldData | null = null;
   private preset: QualityPreset | null = null;
   private textures: MaterialTextures | null = null;
@@ -87,6 +87,9 @@ export class WorldManager implements SimulationSystem {
   private trees: TreeIndex | null = null;
   private treeTexture: DataArrayTexture | null = null;
   private worldTextures: WorldTextures | null = null;
+  private horizon: WallHorizon | null = null;
+  /** New land or water has not been checked against the horizon yet. */
+  private freshParts = true;
 
   private readonly lastSun = new Vector3(0, 0, 0);
   private lastEnvironmentMilliseconds = 0;
@@ -95,6 +98,8 @@ export class WorldManager implements SimulationSystem {
   constructor(
     private readonly clock: SimulationClock,
     private readonly onError: (error: unknown) => void,
+    /** Keeps the last world for the next visit. */
+    private readonly store: WorldStore | null = null,
   ) {
     this.lighting = new Lighting(this.uniforms);
     this.clouds = new Clouds(this.uniforms);
@@ -146,14 +151,26 @@ export class WorldManager implements SimulationSystem {
     preset: QualityPreset,
     onProgress: (fraction: number, stage: string) => void,
   ): Promise<void> {
+    const now = { land: 0, stage: 'Opening your world', files: 1, download: '' };
+    const report = (): void =>
+      onProgress(now.land * 0.75 + now.files * 0.2, now.land >= 1 && now.files < 1 ? now.download : now.stage);
     const [data] = await Promise.all([
-      this.worker.generate(seed, (fraction, stage) => onProgress(fraction * 0.95, stage)),
-      this.loadTextures(preset),
+      this.openWorld(seed, (fraction, stage) => {
+        now.land = fraction;
+        now.stage = stage;
+        report();
+      }),
+      this.loadTextures(preset, (received, total) => {
+        now.files = received / total;
+        now.download = `Downloading materials: ${Math.round(received / 1e6)} of ${Math.round(total / 1e6)} MB`;
+        report();
+      }),
     ]);
     onProgress(0.96, 'Assembling the landscape');
     this.removeWorld();
     this.data = data;
     this.trees = new TreeIndex(data.trees);
+    this.horizon = new WallHorizon(data.plan.townPlan.wall);
     this.worldTextures = new WorldTextures(data, this.uniforms);
     this.clouds.setVolume(data.cloudVolume);
     this.applyQuality(preset);
@@ -162,23 +179,30 @@ export class WorldManager implements SimulationSystem {
     onProgress(1, 'Ready');
   }
 
-  private async loadTextures(preset: QualityPreset): Promise<void> {
+  /** Opens the world kept from the last visit, or creates it and keeps it for the next one. */
+  private async openWorld(seed: string, onProgress: (fraction: number, stage: string) => void): Promise<WorldData> {
+    const kept = await this.store?.load(seed);
+    if (kept) {
+      this.worker.restore(kept);
+      onProgress(1, 'Opening your world');
+      return kept;
+    }
+    const data = await this.worker.generate(seed, onProgress);
+    onProgress(1, 'Keeping this world for next time');
+    await this.store?.save(data);
+    return data;
+  }
+
+  private async loadTextures(preset: QualityPreset, onProgress?: DownloadProgress): Promise<void> {
     this.treeTexture ??= await loadTreeTexture(2);
     if (this.textures && this.textureSize === preset.groundTextureSize) return;
-    const load = (folder: string, names: readonly string[]): ReturnType<typeof loadMaterialTextures> =>
-      loadMaterialTextures({
-        baseUrl: new URL(`assets/textures/${folder}/`, document.baseURI).href,
-        names: [...names],
-        size: preset.groundTextureSize,
-      });
-    const ground = await load('ground', GROUND_LAYERS);
-    const structures = await load('structures', STRUCTURE_LAYERS);
+    const { ground, structures } = await this.materials.load(preset.groundTextureSize, preset.anisotropy, onProgress);
     for (const old of [this.textures, this.structureTextures]) {
       old?.colour.dispose();
       old?.detail.dispose();
     }
-    this.textures = createMaterialTextures(ground, GROUND_COLOURS, preset.anisotropy);
-    this.structureTextures = createMaterialTextures(structures, STRUCTURE_COLOURS, preset.anisotropy);
+    this.textures = ground;
+    this.structureTextures = structures;
     this.textureSize = preset.groundTextureSize;
   }
 
@@ -219,6 +243,7 @@ export class WorldManager implements SimulationSystem {
     this.water = new Water(this.uniforms, this.clouds, data.water, data.waves, preset);
     this.forest = new Forest(this.uniforms, treeTexture, trees, preset);
     this.structures = new Structures(this.uniforms, structureTextures, data.plan, this.groundAt, preset);
+    this.freshParts = true;
     this.scene.add(
       this.grass.group,
       this.rocks.group,
@@ -251,6 +276,7 @@ export class WorldManager implements SimulationSystem {
     this.worldTextures?.dispose();
     this.worldTextures = null;
     this.trees = null;
+    this.horizon = null;
     this.data = null;
   }
 
@@ -344,7 +370,8 @@ export class WorldManager implements SimulationSystem {
     viewDirection: Vector3,
     pictureHeight: number,
   ): void {
-    if (!this.data || !this.preset) return;
+    const { horizon } = this;
+    if (!this.data || !this.preset || !horizon) return;
     const { sun, moon, moonLit } = this.skyState();
 
     const moved = this.lastSun.angleTo(new Vector3(sun.x, sun.y, sun.z));
@@ -370,13 +397,18 @@ export class WorldManager implements SimulationSystem {
     );
 
     const zoom = Math.tan((camera.fov * Math.PI) / 360) / Math.tan((70 * Math.PI) / 360);
+    if (horizon.look(viewer) || this.freshParts) {
+      this.terrain?.hideBehind(horizon);
+      this.water?.hideBehind(horizon);
+      this.freshParts = false;
+    }
     this.terrain?.update(viewer, this.preset.terrainDetail, Math.min(1, zoom));
     this.grass?.update(camera, viewer, pictureHeight);
     this.rocks?.update(camera, viewer, camera.fov);
     this.water?.update(this.clock.paused ? 0 : frameSeconds);
-    this.forest?.update(camera, viewer, zoom);
+    this.forest?.update(camera, viewer, zoom, horizon);
     this.uniforms.uLampPower.value = this.lampPower;
-    this.structures?.update(camera, viewer, zoom, this.litWindows, this.clock.hourOfDay);
+    this.structures?.update(camera, viewer, zoom, this.litWindows, this.clock.hourOfDay, horizon);
   }
 
   /** Street lamps are lit at dusk and put out after sunrise: 0 off, 1 fully lit. */

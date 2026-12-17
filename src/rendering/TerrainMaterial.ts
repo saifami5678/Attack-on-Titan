@@ -1,25 +1,11 @@
-import {
-  DataArrayTexture,
-  LinearFilter,
-  LinearMipmapLinearFilter,
-  MeshLambertMaterial,
-  MeshStandardMaterial,
-  NoColorSpace,
-  RGBAFormat,
-  RepeatWrapping,
-  SRGBColorSpace,
-  UnsignedByteType,
-  Vector3,
-  type IUniform,
-} from 'three';
-import type { MaterialTextureData } from '../workers/protocol';
+import { MeshLambertMaterial, MeshStandardMaterial, type IUniform, type Texture, type Vector3 } from 'three';
 import { GROUND_LAYERS, GROUND_LIMITS } from '../world/GroundRules';
 import { applyWorldShading, replaceOnce, type WorldUniforms } from './WorldShading';
 
 /** Photographed materials, stacked in two layered images. */
 export interface MaterialTextures {
-  colour: DataArrayTexture;
-  detail: DataArrayTexture;
+  colour: Texture;
+  detail: Texture;
   /** Multiplier per layer that shifts each photo to its intended overall colour. */
   tints: Vector3[];
 }
@@ -38,52 +24,6 @@ export const GROUND_COLOURS: readonly AverageColour[] = [
   [0.074, 0.055, 0.031],
   [0.168, 0.155, 0.13],
 ];
-
-function createArrayTexture(
-  data: Uint8Array<ArrayBuffer>,
-  size: number,
-  layers: number,
-  isColour: boolean,
-  anisotropy: number,
-): DataArrayTexture {
-  const texture = new DataArrayTexture(data, size, size, layers);
-  texture.format = RGBAFormat;
-  texture.type = UnsignedByteType;
-  texture.colorSpace = isColour ? SRGBColorSpace : NoColorSpace;
-  texture.wrapS = RepeatWrapping;
-  texture.wrapT = RepeatWrapping;
-  texture.magFilter = LinearFilter;
-  texture.minFilter = LinearMipmapLinearFilter;
-  texture.generateMipmaps = true;
-  texture.anisotropy = anisotropy;
-  texture.needsUpdate = true;
-  // Once the graphics chip has its copy, release ours: it saves tens of megabytes.
-  texture.onUpdate = () => {
-    texture.image.data = null;
-    texture.onUpdate = null;
-  };
-  return texture;
-}
-
-export function createMaterialTextures(
-  data: MaterialTextureData,
-  colours: readonly AverageColour[],
-  anisotropy: number,
-): MaterialTextures {
-  const tints = colours.map(
-    (target, i) =>
-      new Vector3(
-        target[0] / Math.max(0.005, data.averages[i * 3]),
-        target[1] / Math.max(0.005, data.averages[i * 3 + 1]),
-        target[2] / Math.max(0.005, data.averages[i * 3 + 2]),
-      ),
-  );
-  return {
-    colour: createArrayTexture(data.colour, data.size, data.layers, true, anisotropy),
-    detail: createArrayTexture(data.detail, data.size, data.layers, false, anisotropy),
-    tints,
-  };
-}
 
 const limit = (value: number): string => value.toFixed(4);
 
@@ -309,6 +249,8 @@ export function createTerrainMaterial(
   material.onBeforeCompile = (shader) => {
     applyWorldShading(shader, uniforms, {
       fragmentFunctions: TERRAIN_FUNCTIONS,
+      // The triangles of the distant land are too large for it.
+      airFromVertex: !options.rich && !options.distant,
       // The region's shadow map says nothing about the land outside it.
       sunlight: options.distant ? '1.0' : 'sunlightReaching( vWorldPoint, 0.0 ) * canopyLight',
     });

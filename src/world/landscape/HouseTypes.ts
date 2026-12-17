@@ -46,6 +46,17 @@ export const TOWN_CENTRE_TYPES = [0, 0, 1, 2, 2, 3] as const;
 export const TOWN_EDGE_TYPES = [0, 1, 4, 4, 5, 5, 2] as const;
 export const COUNTRY_TYPES = [6, 6, 7, 8] as const;
 
+/** Number of the barn, which has a gateway instead of a door. */
+export const BARN = 8;
+
+/** How the front of a house is divided into equal bays, and which of them holds the door. */
+export function frontBays(index: number): { bays: number; doorBay: number; doorX: number } {
+  const { width } = HOUSE_TYPES[index];
+  const bays = Math.max(1, Math.round(width / (index === BARN ? 5 : 2.35)));
+  const doorBay = Math.floor(bays / 2);
+  return { bays, doorBay, doorX: ((doorBay + 0.5) / bays - 0.5) * width };
+}
+
 export function wallHeightOf(type: HouseType): number {
   return GROUND_FLOOR_HEIGHT + (type.floors - 1) * UPPER_FLOOR_HEIGHT;
 }

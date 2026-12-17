@@ -1,7 +1,7 @@
 /**
- * Builds the people of this world from the open MakeHuman data (CC0): shapes a body,
- * dresses it, attaches it to a simplified skeleton and writes one model file per person,
- * plus one picture that holds skin, clothes and hair together.
+ * Builds the player's two bodies from the open MakeHuman data (CC0): shapes a body, dresses
+ * it, attaches it to a simplified skeleton and writes one model file per person, plus one
+ * picture that holds skin, clothes and hair together.
  *
  * The finished files are part of the project, so this only needs to run again to change
  * them:   node tools/build-human.mjs <MakeHuman data folder> <asset pack folder>
@@ -10,24 +10,14 @@
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { MATERIAL, ModelPart, addSimplerLevels, fitPiece, numberOf, openHumanData, shapeBody, skinPiece, standUp } from './human-builder.mjs';
 import { paintPictures } from './human-pictures.mjs';
-import {
-  METRES,
-  applyTarget,
-  borrowWeights,
-  fitClothing,
-  jointPosition,
-  readClothing,
-  readObj,
-  readSkeleton,
-  readWeights,
-  smoothNormals,
-} from './makehuman.mjs';
 
 const [, , dataFolder, packFolder] = process.argv;
 if (!dataFolder || !packFolder) throw new Error('Give the MakeHuman data folder and the asset pack folder');
 const target = fileURLToPath(new URL('../public/assets/models/', import.meta.url));
 mkdirSync(target, { recursive: true });
+const data = openHumanData(dataFolder);
 
 /** Real average heights of young adults in Central Europe, in metres. */
 const PEOPLE = {
@@ -52,230 +42,45 @@ export const REGIONS = {
 };
 const PICTURE_SIZE = 2048;
 
-/** What a surface is made of, for the shader. */
-const MATERIAL = { skin: 0, cloth: 1, leather: 2, hair: 3, eye: 4, lash: 5 };
-
-/**
- * The bones that move, named after the MakeHuman bone where each one starts, with the
- * bone they hang on. All other bones are merged into the nearest one listed here.
- */
-const BONES = [
-  ['pelvis', 'root', null],
-  ['spine1', 'spine05', 'pelvis'],
-  ['spine2', 'spine04', 'spine1'],
-  ['spine3', 'spine03', 'spine2'],
-  ['spine4', 'spine02', 'spine3'],
-  ['spine5', 'spine01', 'spine4'],
-  ['neck', 'neck01', 'spine5'],
-  ['head', 'head', 'neck'],
-];
-for (const [side, letter] of [['left', 'L'], ['right', 'R']]) {
-  const own = (name) => `${side}_${name}`;
-  BONES.push(
-    [own('clavicle'), `clavicle.${letter}`, 'spine5'],
-    [own('shoulder'), `shoulder01.${letter}`, own('clavicle')],
-    [own('upperarm'), `upperarm01.${letter}`, own('shoulder')],
-    [own('forearm'), `lowerarm01.${letter}`, own('upperarm')],
-    [own('wrist'), `lowerarm02.${letter}`, own('forearm')],
-    [own('hand'), `wrist.${letter}`, own('wrist')],
-    [own('thigh'), `upperleg01.${letter}`, 'pelvis'],
-    [own('shin'), `lowerleg01.${letter}`, own('thigh')],
-    [own('foot'), `foot.${letter}`, own('shin')],
-    [own('toes'), `toe2-1.${letter}`, own('foot')],
-  );
-  for (let finger = 1; finger <= 5; finger += 1) {
-    for (let joint = 1; joint <= 3; joint += 1) {
-      BONES.push([own(`finger${finger}${joint}`), `finger${finger}-${joint}.${letter}`, joint === 1 ? own('hand') : own(`finger${finger}${joint - 1}`)]);
-    }
-  }
-}
-// Finger bones start at the palm, not at the wrist's hidden hand bones; toes move as one.
-const MERGED = { 'toe1-1': 'toes', 'toe3-1': 'toes', 'toe4-1': 'toes', 'toe5-1': 'toes' };
-
-const base = readObj(join(dataFolder, '3dobjs/base.obj'));
-const skeleton = readSkeleton(join(dataFolder, 'rigs/default.mhskel'));
-const bodyWeights = readWeights(join(dataFolder, 'rigs/default_weights.mhw'), base.points.length / 3);
-
-const boneNumber = new Map(BONES.map(([, source], i) => [source, i]));
-const numberOf = new Map(BONES.map(([name], i) => [name, i]));
-/** The moving bone that takes over the work of any MakeHuman bone. */
-function movingBone(name) {
-  for (let at = name; at; at = skeleton.bones[at].parent) {
-    const number = boneNumber.get(at);
-    if (number !== undefined) return number;
-    const [stem, letter] = at.split('.');
-    if (MERGED[stem]) return numberOf.get(`${letter === 'L' ? 'left' : 'right'}_${MERGED[stem]}`);
-  }
-  return 0;
-}
-
-/** The four strongest bones of a point, adding up to 1. */
-function strongest(weights) {
-  const merged = new Map();
-  for (const [name, strength] of weights) {
-    const bone = movingBone(name);
-    merged.set(bone, (merged.get(bone) ?? 0) + strength);
-  }
-  const top = [...merged].sort((a, b) => b[1] - a[1]).slice(0, 4);
-  if (top.length === 0) top.push([0, 1]);
-  const total = top.reduce((sum, [, strength]) => sum + strength, 0);
-  return Array.from({ length: 4 }, (_, i) => (top[i] ? [top[i][0], top[i][1] / total] : [0, 0]));
-}
-
-function shapeBody({ sex, height, muscle }) {
-  const body = base.points.slice();
-  const folder = join(dataFolder, 'targets/macrodetails');
-  applyTarget(body, join(folder, `caucasian-${sex}-young.target`), 1);
-  applyTarget(body, join(folder, `universal-${sex}-young-averagemuscle-averageweight.target`), 1 - muscle);
-  applyTarget(body, join(folder, `universal-${sex}-young-maxmuscle-averageweight.target`), muscle);
-  applyTarget(body, join(folder, `proportions/${sex}-young-averagemuscle-averageweight-idealproportions.target`), 0.5);
-  const size = (points) => {
-    let low = Infinity;
-    let high = -Infinity;
-    for (let i = 1; i < 13380 * 3; i += 3) {
-      low = Math.min(low, points[i]);
-      high = Math.max(high, points[i]);
-    }
-    return (high - low) * METRES;
-  };
-  const before = size(body);
-  const change = height > before ? 'max' : 'min';
-  const path = join(folder, `height/${sex}-young-averagemuscle-averageweight-${change}height.target`);
-  const extreme = body.slice();
-  applyTarget(extreme, path, 1);
-  applyTarget(body, path, (height - before) / (size(extreme) - before));
-  return body;
-}
-
-/** Collects corners and triangles, sharing corners that are the same in every way. */
-class ModelPart {
-  positions = [];
-  normals = [];
-  places = [];
-  bones = [];
-  shares = [];
-  materials = [];
-  triangles = [];
-  known = new Map();
-
-  add(source, faces, regionOf, material) {
-    const { key, points, normals, places, weights } = source;
-    for (const face of faces) {
-      const region = regionOf(face);
-      const { to, from } = REGIONS[region];
-      const corners = face.corners.map(({ v, t }) => {
-        const id = `${key}/${v}/${t}/${region}`;
-        const known = this.known.get(id);
-        if (known !== undefined) return known;
-        const number = this.positions.length / 3;
-        this.known.set(id, number);
-        for (let k = 0; k < 3; k += 1) {
-          this.positions.push(points[v * 3 + k]);
-          this.normals.push(normals[v * 3 + k]);
-        }
-        for (let k = 0; k < 2; k += 1) {
-          const share = (places[t * 2 + k] - from[k]) / from[k + 2];
-          this.places.push((to[k] + share * to[k + 2]) / PICTURE_SIZE);
-        }
-        for (const [bone, strength] of weights[v]) {
-          this.bones.push(bone);
-          this.shares.push(strength);
-        }
-        this.materials.push(material);
-        return number;
-      });
-      for (let i = 2; i < corners.length; i += 1) this.triangles.push(corners[0], corners[i - 1], corners[i]);
-    }
-  }
-}
-
 function dress(person) {
-  const body = shapeBody(person);
-  const piece = (path) => {
-    const clothing = readClothing(join(packFolder, `${path}.mhclo`));
-    const mesh = readObj(join(packFolder, `${path}.obj`));
-    const points = fitClothing(clothing, body);
-    return {
-      key: path,
-      points,
-      places: mesh.places,
-      faces: mesh.faces,
-      normals: smoothNormals(points, mesh.faces),
-      weights: borrowWeights(clothing, bodyWeights).map(strongest),
-      hidden: clothing.hidden,
-    };
-  };
+  const body = shapeBody(data, person);
+  const piece = (path) => fitPiece(data, body, packFolder, path);
   const suit = piece('clothes/male_casualsuit05/male_casualsuit05');
   const boots = piece('clothes/shoes03/shoes03');
   const hair = piece(`hair/${person.hair}/${person.hair}`);
   const eyes = piece('eyes/low-poly/low-poly');
   const brows = piece(`eyebrows/${person.brow}/${person.brow}`);
   const lashes = piece('eyelashes/eyelashes01/eyelashes01');
+  const skin = skinPiece(data, body);
 
-  const bodyFaces = base.faces.filter((face) => face.group === 'body');
-  const skin = {
-    key: 'body',
-    points: body,
-    places: base.places,
-    normals: smoothNormals(body, bodyFaces),
-    weights: bodyWeights.map(strongest),
-  };
   const covered = new Set([...suit.hidden, ...boots.hidden]);
-  const placeOf = (face) => {
-    const { t } = face.corners[0];
-    return [base.places[t * 2], base.places[t * 2 + 1]];
-  };
-  const visible = bodyFaces.filter((face) => {
-    const [u, v] = placeOf(face);
-    // The lining of the closed mouth is never seen.
-    const lining = (u < 0.16 && v > 0.35 && v < 0.47) || (u > 0.75 && v > 0.855);
-    return !lining && !face.corners.every((corner) => covered.has(corner.v));
-  });
+  const visible = skin.faces.filter((face) => !face.corners.every((corner) => covered.has(corner.v)));
   const headBones = new Set([numberOf.get('neck'), numberOf.get('head')]);
   const isHead = (face) => {
     const strength = skin.weights[face.corners[0].v].reduce((sum, [bone, share]) => sum + (headBones.has(bone) ? share : 0), 0);
     return strength > 0.5;
   };
-  const skinRegion = (face) => {
-    const [u, v] = placeOf(face);
-    if (u > 0.636 && v > 0.175 && v < 0.855) return 'face';
-    return u > 0.345 && u < 0.765 && v > 0.785 ? 'hands' : 'skin';
-  };
 
   // The head is a part of its own, because you do not see your own head from inside it.
-  const head = new ModelPart();
-  head.add(skin, visible.filter(isHead), skinRegion, MATERIAL.skin);
+  const head = new ModelPart(REGIONS, PICTURE_SIZE);
+  head.add(skin, visible.filter(isHead), skin.regionOf, MATERIAL.skin);
   head.add(eyes, eyes.faces, () => 'eyes', MATERIAL.eye);
   head.add(brows, brows.faces, () => 'brows', MATERIAL.lash);
   head.add(lashes, lashes.faces, () => 'lashes', MATERIAL.lash);
   head.add(hair, hair.faces, () => 'hair', MATERIAL.hair);
-  const rest = new ModelPart();
+  const rest = new ModelPart(REGIONS, PICTURE_SIZE);
   rest.add(suit, suit.faces, () => 'suit', MATERIAL.cloth);
   rest.add(boots, boots.faces, () => 'boots', MATERIAL.leather);
-  rest.add(skin, visible.filter((face) => !isHead(face)), skinRegion, MATERIAL.skin);
-
-  // Stand on the soles of the boots, in metres.
-  let sole = Infinity;
-  for (let i = 1; i < boots.points.length; i += 3) sole = Math.min(sole, boots.points[i]);
-  const place = (x, y, z) => [x * METRES, (y - sole) * METRES, z * METRES];
-  for (const part of [head, rest]) {
-    for (let i = 0; i < part.positions.length; i += 3) {
-      const [x, y, z] = place(part.positions[i], part.positions[i + 1], part.positions[i + 2]);
-      part.positions[i] = x;
-      part.positions[i + 1] = y;
-      part.positions[i + 2] = z;
-    }
-  }
-  const joint = (name) => place(...jointPosition(skeleton, body, name));
-  const bones = BONES.map(([name, source, parent]) => ({
-    name,
-    parent: parent === null ? -1 : numberOf.get(parent),
-    at: joint(skeleton.bones[source].head),
-  }));
-  const eye = ['eye.L', 'eye.R'].map((name) => joint(skeleton.bones[name].head));
-  const eyeLevel = eye[0].map((value, k) => (value + eye[1][k]) / 2);
-  return { parts: { head, body: rest }, bones, eyeLevel };
+  rest.add(skin, visible.filter((face) => !isHead(face)), skin.regionOf, MATERIAL.skin);
+  return { parts: { head, body: rest }, ...standUp(data, body, boots, [head, rest]) };
 }
+
+/** Share of the triangles that each simpler level keeps, and how far it may stray from the original shape. */
+const LEVELS = [
+  { keep: 0.36, error: 0.01 },
+  { keep: 0.1, error: 0.03 },
+  { keep: 0.022, error: 0.12 },
+];
 
 /** Writes a glTF binary file: a small description followed by the raw numbers. */
 function writeModel(path, { parts, bones, eyeLevel }, person) {
@@ -319,6 +124,7 @@ function writeModel(path, { parts, bones, eyeLevel }, person) {
           _MATERIAL: store(Float32Array.from(part.materials), 'SCALAR', FLOAT, { target: VERTICES }),
         },
         indices: store(Uint16Array.from(part.triangles), 'SCALAR', SHORT, { target: INDICES }),
+        extras: { levels: part.levels },
       },
     ],
   }));
@@ -362,9 +168,11 @@ function writeModel(path, { parts, bones, eyeLevel }, person) {
 
 for (const [name, person] of Object.entries(PEOPLE)) {
   const model = dress(person);
-  for (const [part, { positions, triangles }] of Object.entries(model.parts)) {
-    if (positions.length / 3 > 65535) throw new Error(`${name} ${part} has too many points for a 16-bit list`);
-    console.log(`${name} ${part}: ${positions.length / 3} points, ${triangles.length / 3} triangles`);
+  for (const [label, part] of Object.entries(model.parts)) {
+    const points = part.positions.length / 3;
+    if (points > 65535) throw new Error(`${name} ${label} has too many points for a 16-bit list`);
+    await addSimplerLevels(part, LEVELS);
+    console.log(`${name} ${label}: ${points} points, ${part.levels.map(({ count }) => count / 3).join(' / ')} triangles`);
   }
   console.log(`${name}: eyes at ${model.eyeLevel.map((value) => value.toFixed(3)).join(', ')}; ${model.bones.length} bones`);
   writeModel(join(target, `${name}.glb`), model, person);

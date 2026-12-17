@@ -5,6 +5,7 @@ import {
   Group,
   InstancedMesh,
   Matrix4,
+  MeshLambertMaterial,
   MeshStandardMaterial,
   Quaternion,
   Sphere,
@@ -55,7 +56,7 @@ export class RockField {
   /** meshes[variant][detail level] */
   private readonly meshes: InstancedMesh[][] = [];
   private readonly matrices: Matrix4[] = [];
-  private readonly material: MeshStandardMaterial;
+  private readonly material: MeshStandardMaterial | MeshLambertMaterial;
   private readonly frustum = new Frustum();
   private readonly viewProjection = new Matrix4();
   private readonly sphere = new Sphere();
@@ -76,7 +77,7 @@ export class RockField {
       this.matrices.push(rockMatrix(rocks, i, new Matrix4()));
       perVariant[rocks[i * ROCK_STRIDE + 7]] += 1;
     }
-    this.material = this.createMaterial(uniforms, textures);
+    this.material = this.createMaterial(uniforms, textures, preset.richGround);
     for (let variant = 0; variant < ROCK_VARIANTS; variant += 1) {
       this.meshes.push(
         DETAIL_LEVELS.map(({ subdivisions }, level) => {
@@ -105,8 +106,12 @@ export class RockField {
     return this.visibleCount;
   }
 
-  private createMaterial(uniforms: WorldUniforms, textures: MaterialTextures): MeshStandardMaterial {
-    const material = new MeshStandardMaterial({ roughness: 0.9, metalness: 0 });
+  private createMaterial(
+    uniforms: WorldUniforms,
+    textures: MaterialTextures,
+    rich: boolean,
+  ): MeshStandardMaterial | MeshLambertMaterial {
+    const material = rich ? new MeshStandardMaterial({ roughness: 0.9, metalness: 0 }) : new MeshLambertMaterial();
     material.name = 'Rock';
     const own: Record<string, IUniform> = {
       uGroundColour: { value: textures.colour },
@@ -114,7 +119,7 @@ export class RockField {
       uGroundTints: { value: textures.tints },
     };
     material.onBeforeCompile = (shader) => {
-      applyWorldShading(shader, uniforms, { fragmentFunctions: ROCK_FUNCTIONS });
+      applyWorldShading(shader, uniforms, { fragmentFunctions: ROCK_FUNCTIONS, airFromVertex: !rich });
       Object.assign(shader.uniforms, own);
 
       let vertex = shader.vertexShader;
@@ -178,11 +183,13 @@ export class RockField {
 	float lift = smoothstep( -0.5, 0.35, vRockBase );
 	diffuseColor.rgb = stone * mix( 0.62, 1.0, lift );`,
       );
-      fragment = replaceOnce(
-        fragment,
-        '#include <roughnessmap_fragment>',
-        'float roughnessFactor = clamp( rockDetail.z + moss * 0.2, 0.45, 1.0 );',
-      );
+      if (rich) {
+        fragment = replaceOnce(
+          fragment,
+          '#include <roughnessmap_fragment>',
+          'float roughnessFactor = clamp( rockDetail.z + moss * 0.2, 0.45, 1.0 );',
+        );
+      }
       fragment = replaceOnce(
         fragment,
         '#include <normal_fragment_begin>',
@@ -204,7 +211,7 @@ export class RockField {
       );
       shader.fragmentShader = fragment;
     };
-    material.customProgramCacheKey = () => 'rock';
+    material.customProgramCacheKey = () => `rock-${rich ? 'rich' : 'plain'}`;
     return material;
   }
 

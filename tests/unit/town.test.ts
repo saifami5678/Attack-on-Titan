@@ -2,6 +2,7 @@ import { Vector3 } from 'three';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { hearSpread } from '../../src/audio/SoundMath';
 import { planWaterSounds } from '../../src/audio/WaterSounds';
+import { WallHorizon } from '../../src/rendering/WallHorizon';
 import { PhysicsManager, initialisePhysics } from '../../src/physics/PhysicsManager';
 import { TreeTrunks } from '../../src/physics/TreeTrunks';
 import { PlayerController } from '../../src/player/PlayerController';
@@ -14,6 +15,7 @@ import { settleLand, type Landscape } from '../../src/world/landscape/Landscape'
 import { WALL } from '../../src/world/landscape/TownPlan';
 import { collectSolids } from '../../src/world/structures/StructureSolids';
 import { planSections, type WallSection } from '../../src/world/structures/WallLayout';
+import { SeededRandom } from '../../src/world/WorldSeed';
 
 /**
  * Walks through the real town with the real movement code. If a stall blocks a street or
@@ -302,5 +304,78 @@ describe('the settled land', () => {
     const { town } = plan;
     const inTown = hearSpread(water.river, town.x, town.height + ear, town.z, 320);
     expect(inTown.loudness).toBeLessThan(besideRiver.loudness * 0.6);
+  });
+});
+
+describe('what the great wall hides', () => {
+  interface Spot {
+    x: number;
+    y: number;
+    z: number;
+  }
+
+  /** An independent check: whether a straight line of sight runs into the wall, not through a gate. */
+  function blocked(from: Spot, to: Spot): boolean {
+    const { corners, gates } = land.plan.townPlan.wall;
+    return corners.some((a, section) => {
+      const b = corners[(section + 1) % corners.length];
+      const side = (p: Spot): number => (b.x - a.x) * (p.z - a.z) - (b.z - a.z) * (p.x - a.x);
+      const share = side(from) / (side(from) - side(to));
+      if (!(share > 0 && share < 1)) return false;
+      const length = Math.hypot(b.x - a.x, b.z - a.z);
+      const x = from.x + (to.x - from.x) * share;
+      const z = from.z + (to.z - from.z) * share;
+      const along = ((x - a.x) * (b.x - a.x) + (z - a.z) * (b.z - a.z)) / (length * length);
+      if (along < 0 || along > 1) return false;
+      const open = gates.some((gate) => gate.section === section) && Math.abs(along - 0.5) * length < WALL.gateWidth / 2;
+      return !open && from.y + (to.y - from.y) * share < a.top + (b.top - a.top) * along;
+    });
+  }
+
+  it('never leaves out anything that can be seen', () => {
+    const { plaza, wall } = land.plan.townPlan;
+    const random = new SeededRandom(4711);
+    const reach = Math.hypot(wall.corners[0].x - plaza.x, wall.corners[0].z - plaza.z);
+    let hidden = 0;
+    for (let view = 0; view < 400; view += 1) {
+      const around = random.range(0, Math.PI * 2);
+      const away = reach * random.range(0, 2.6);
+      const x = plaza.x + Math.cos(around) * away;
+      const z = plaza.z + Math.sin(around) * away;
+      const height = random.next() < 0.7 ? 1.7 : random.range(2, 60);
+      const eye = { x, y: groundAt(x, z) + height, z };
+      const horizon = new WallHorizon(wall);
+      horizon.look(eye);
+      // The viewer may move a little before it is worked out again.
+      const later = { x: eye.x + random.range(-0.4, 0.4), y: eye.y + random.range(-0.4, 0.4), z: eye.z + random.range(-0.4, 0.4) };
+      for (let i = 0; i < 60; i += 1) {
+        const direction = random.range(0, Math.PI * 2);
+        const distance = reach * random.range(0, 3);
+        const middle = { x: plaza.x + Math.cos(direction) * distance, z: plaza.z + Math.sin(direction) * distance };
+        const radius = random.range(2, 60);
+        const top = groundAt(middle.x, middle.z) + random.range(1, 30);
+        if (!horizon.hides(middle.x, middle.z, radius, top)) continue;
+        hidden += 1;
+        for (let k = 0; k < 24; k += 1) {
+          const turn = random.range(0, Math.PI * 2);
+          const out = radius * Math.sqrt(random.next());
+          const point = { x: middle.x + Math.cos(turn) * out, y: top - (k % 3) * 4, z: middle.z + Math.sin(turn) * out };
+          if (!blocked(later, point)) throw new Error(`visible, but left out: from ${JSON.stringify(later)} to ${JSON.stringify(point)}`);
+        }
+      }
+    }
+    expect(hidden).toBeGreaterThan(2000);
+  });
+
+  it('hides most of the town from a person outside', () => {
+    const { plaza, houses, wall } = land.plan.townPlan;
+    const { corners } = wall;
+    const corner = corners[2];
+    const x = plaza.x + (corner.x - plaza.x) * 1.5;
+    const z = plaza.z + (corner.z - plaza.z) * 1.5;
+    const horizon = new WallHorizon(wall);
+    horizon.look({ x, y: groundAt(x, z) + 1.7, z });
+    const hidden = houses.filter((house) => horizon.hides(house.x, house.z, 9, house.y + 14)).length;
+    expect(hidden / houses.length).toBeGreaterThan(0.6);
   });
 });
