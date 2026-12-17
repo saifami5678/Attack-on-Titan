@@ -9,7 +9,7 @@ const RANGE = 6000;
 /** What somebody is pointing at, in words ready to be shown. */
 export interface InspectionReport {
   name: string;
-  thing: SolidThing | 'water';
+  thing: SolidThing | 'water' | 'titan';
   x: number;
   z: number;
   /** Metres above sea level at the spot that was hit. */
@@ -77,9 +77,11 @@ export function inspectAlong(
   const water = findWater(world, origin, direction, tree?.distance ?? reach);
   // People near the player are solid; the others are found by their place in the town.
   const person = world.population?.firstOnRay(origin, direction, Math.min(reach + 0.4, water ?? Infinity, tree?.distance ?? Infinity));
-  if (!hit && !tree && water === null && !person) return null;
+  // Titans are never solid.
+  const titan = world.titans?.firstOnRay(origin, direction, Math.min(reach + 0.4, water ?? Infinity, tree?.distance ?? Infinity, person?.distance ?? Infinity));
+  if (!hit && !tree && water === null && !person && !titan) return null;
 
-  const distance = person?.distance ?? water ?? tree?.distance ?? reach;
+  const distance = titan?.distance ?? person?.distance ?? water ?? tree?.distance ?? reach;
   const point = origin.clone().addScaledVector(direction, distance);
   const ground = world.describeGround(point.x, point.z);
   const report: InspectionReport = {
@@ -93,7 +95,11 @@ export function inspectAlong(
     address: regionAddressAt(point.x, point.z),
     details: [],
   };
-  if (person) {
+  if (titan) {
+    report.name = 'Titan';
+    report.thing = 'titan';
+    report.details.push(['Height', `${titan.titan.height.toFixed(0)} m`], ['Doing', titan.description]);
+  } else if (person) {
     report.name = person.role;
     report.thing = 'person';
     report.details.push(['Doing', person.activity]);

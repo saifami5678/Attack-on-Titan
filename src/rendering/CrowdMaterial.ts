@@ -35,7 +35,7 @@ export interface FigureLook {
  * row of the texture is one moment. Close by, two moments and two movements are blended;
  * far away, one moment and the two strongest bones are enough.
  */
-const POSE_FUNCTIONS = /* glsl */ `
+export const POSE_FUNCTIONS = /* glsl */ `
 uniform highp sampler2D uPoses;
 uniform float uFirstRow;
 uniform vec3 uNeck;
@@ -110,8 +110,8 @@ void crowdPose( out vec3 point, out vec3 facing ) {
 	float s = sin( aPlace.w );
 	float c = cos( aPlace.w );
 	point = vec3( aPlace.x - c * body.x - s * body.z, aPlace.y + body.y, aPlace.z + s * body.x - c * body.z );
-	// Feet stand on a slope; the body above them stays upright.
-	float low = 1.0 - smoothstep( 0.1, 0.8, body.y );
+	// Feet stand on a slope; the body above them stays upright. Measured in the figure's own size.
+	float low = 1.0 - smoothstep( 0.1 * aClips.w, 0.8 * aClips.w, body.y );
 	point.y += low * ( ( point.x - aPlace.x ) * aLook.z + ( point.z - aPlace.z ) * aLook.w );
 	facing = normalize( vec3( -c * turned.x - s * turned.z, turned.y, s * turned.x - c * turned.z ) );
 	vShown = aStyle.w;
@@ -119,7 +119,7 @@ void crowdPose( out vec3 point, out vec3 facing ) {
 `;
 
 /** Fades a person in or out with a fine pattern of pixels, which needs no sorting of transparent things. */
-const FADE = /* glsl */ `
+export const FADE = /* glsl */ `
 	if ( vShown < 0.999 ) {
 		float grain = fract( 52.9829189 * fract( dot( gl_FragCoord.xy, vec2( 0.06711056, 0.00583715 ) ) ) );
 		if ( vShown <= grain ) discard;
@@ -171,7 +171,7 @@ export function createCrowdMaterials(world: WorldUniforms, crowd: CrowdUniforms,
   };
 }
 
-function poseDefines(smooth: boolean): Record<string, number | string> {
+export function poseDefines(smooth: boolean): Record<string, number | string> {
   return smooth ? { CROWD_BONES: 4, CROWD_SMOOTH: '' } : { CROWD_BONES: 2 };
 }
 

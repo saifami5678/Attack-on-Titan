@@ -29,7 +29,7 @@ The owner set the order of Phases 2 to 4; the rest follows the original plan and
 2. **Water, town, walls, trees and a playable person** (done: see README)
 3. **Living world** (approved, being built), in this order: natural movement on stairs, slopes
    and when running; better terrain; sounds (wind, birds, water, footsteps) and separate calm
-   music; townspeople with a daily life; Titans; then speed work. The first four are done,
+   music; townspeople with a daily life; Titans; then speed work. The first five are done,
    together with a first round of speed work (ready-made materials, kept world, frame limit).
    Owner's choices: a caught player fades out and wakes up safe inside the walls, with no gore;
    Titans are original, smooth like mannequins and unclothed; music and sounds are CC0
@@ -63,12 +63,13 @@ Adding `?automation` to the address exposes `window.titanWorld` for tests.
 | `src/rendering` | Sky, clouds, light, ground, grass, rocks, water, trees, buildings, people's skin, final picture, quality presets |
 | `src/people` | Human body and skeleton, walking, running, jumping and swimming movement, feet placement; the townspeople's figures and their baked movements (`Figures.ts`, `CrowdPoses.ts`, `Clips.ts`) |
 | `src/people/town` | Townspeople: who lives where and what they do each hour (`Residents.ts`), the street network (`StreetMap.ts`), things to walk round (`Obstacles.ts`), everybody's movement (`Population.ts`) |
+| `src/titans` | Titans: where they can walk and how they find a way (`TitanLand.ts`), the wall and gates they keep out of (`WallShape.ts`), their behaviour (`TitanSystem.ts`); drawn by `src/rendering/TitanDrawing.ts` |
 | `src/physics` | Rapier wrapper; tree trunks become solid only near the player |
 | `src/player` | The walking body, the drawn person, the follow camera, becoming the player, the flying observer |
 | `src/audio` | Everything heard: wind made in code, animals, water, footsteps, music (`SoundSystem.ts` connects them) |
 | `src/input`, `src/ui`, `src/storage` | Keys and mouse, menus and panels, saved settings, the kept world (`WorldStore.ts`) and downloads kept in the browser (`Downloads.ts`) |
 | `src/workers` | Background threads; messages are typed in `protocol.ts` |
-| `tools` | One-off scripts that turned downloaded CC0 files into the people (`build-human`, `build-townspeople`, `townspeople-pictures`) and tree pictures, packed the materials (`pack-materials`), and shortened two recordings (`cut-mp3`); `world-version.mjs` is used by every build |
+| `tools` | One-off scripts that turned downloaded CC0 files into the people (`build-human`, `build-townspeople`, `townspeople-pictures`), the Titans (`build-titans`) and tree pictures, packed the materials (`pack-materials`), and shortened two recordings (`cut-mp3`); `world-version.mjs` is used by every build |
 | `art/materials` | The original ground and building photos with their sources; the game reads the packed copies in `public/assets/materials` |
 
 ## Design decisions worth knowing
@@ -141,6 +142,19 @@ Adding `?automation` to the address exposes `window.titanWorld` for tests.
   of detail (four levels, the coarser ones also for shadows), skinned in the shader
   (`CrowdMaterial.ts`). How many are drawn in detail comes from `preset.crowd`. People
   near the player become solid capsules (`PeopleBodies.ts`), and `Inspector` can name them.
+- **Titans** (`src/titans`). `TitanLand` judges the land in 16 m squares (slopes over a
+  giant's stride, deep water, the densest forest, farm buildings, the wall and the space
+  before the gates are closed; small cut-off pockets are closed too) and finds ways with A*.
+  `TitanSystem` keeps three to eight of them (`countOn(day)`), each with fixed looks per
+  seed; they come and go more than 700 m from the viewer. States: rest, roam, wall, follow,
+  reach, leave. They move on real seconds, like the townspeople. `WallShape.keepOut` and
+  `keepFromGates` are applied after every move, and Titans never come closer than
+  `keepsFromPeople` to a townsperson outside the walls; townspeople there run indoors
+  (`Population.takeCover`) when one is within 260 m. Only the player can be caught:
+  `TitanSystem.player` is set by `Engine` only in Play mode, and `onCatch` starts the
+  fade-out, the move to `WorldManager.findSafePlace` and `forget()`. Titans are drawn with
+  the townspeople's baked-pose shader code (`POSE_FUNCTIONS` in `CrowdMaterial.ts`), with
+  their own pose texture. Unit tests for all of this are in `tests/unit/townspeople.test.ts`.
 - **Ready-made materials.** Ground and building photos are packed beforehand
   (`tools/pack-materials.mjs`) into BC7, which the graphics chip reads directly, with all
   smaller copies made. `MaterialLibrary` downloads `base.bin` always and `sharp.bin` only for

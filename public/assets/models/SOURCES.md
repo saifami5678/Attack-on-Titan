@@ -31,9 +31,29 @@ straw, a dress is lengthened into a long skirt, and the spear and the hoe are si
 shapes made by the build script itself. Every movement of the townspeople is calculated by
 this project's own code (`src/people/CrowdPoses.ts`).
 
+## Titans (`titans/`)
+
+`titans.bin` and `titans.json` hold the five Titan figures (lanky, heavy, broad, aged and
+slight). They were made by `tools/build-titans.mjs` from the same CC0 data as the people
+above: the base body, the body-shape targets for sex, age, muscle, weight and height, the
+skeleton, and the eyes `low-poly` from `makehuman_system_assets_cc0.zip`. No skin
+pictures, hair or clothes are used.
+
+How they were changed: each body is a mix of the male and female shapes of one build; the
+skin of the trunk, arms and legs is smoothed until no detail of a real body is left
+(nipples, navel and groin are pressed flat), so that they look like shop mannequins; holes
+that the people's build leaves under the clothes are closed; the soles of the feet are
+set on the ground. Their colours are chosen by the game. Their movements (walking,
+standing, reaching down) are calculated by this project's own code
+(`src/people/CrowdPoses.ts`), and their footsteps are made in code
+(`src/audio/TitanSteps.ts`).
+
+The Titans are original designs: they do not copy the giants of any film, series, book or
+game.
+
 Not used: MakeHuman's program code (AGPL) and the walking animations that come with it
 (`animations/walks/*.bvh`, AGPL). Every movement of the people in this world (walking,
 running, jumping, swimming) is calculated by this project's own code in `src/people`.
 
-The two people and the nine townspeople are original: they do not depict any real person
+The two people, the nine townspeople and the five Titans are original: they do not depict any real person
 or any character from a film, series or game.

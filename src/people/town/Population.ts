@@ -26,6 +26,10 @@ const UNSEEN = 120;
 const LONG_WALK = 1.6;
 /** A clock that jumps by more seconds than this was set by hand. */
 const JUMP = 900;
+/** Outside the walls, people run indoors when a Titan comes this close... */
+const FLEE = 260;
+/** ...and stay indoors until none is this close. */
+const CALM = 400;
 
 const ease = (rate: number, seconds: number): number => 1 - Math.exp(-rate * seconds);
 
@@ -76,6 +80,10 @@ export class Townsperson implements Body {
   staying = 0;
   /** Will be at this spot as soon as nobody can see the change. */
   vanishing: Spot | null = null;
+  /** Keeping indoors, or hurrying there, because a Titan is near. */
+  sheltered = false;
+  /** Running for shelter right now. */
+  fleeing = false;
   thinkIn = 0;
   readonly random: SeededRandom;
 
@@ -98,6 +106,8 @@ export interface PopulationReport {
   total: number;
   outside: number;
   walking: number;
+  /** Keeping indoors, or running there, because of a Titan. */
+  sheltered: number;
 }
 
 /** What somebody is doing, for people who ask. */
@@ -117,6 +127,10 @@ export class Population implements SimulationSystem {
   player: Body | null = null;
   /** Called for every step that somebody takes near the viewer. */
   onFootstep: ((person: Townsperson, distance: number) => void) | null = null;
+  /** Metres from a spot to the nearest Titan. */
+  dangerAt: (x: number, z: number) => number = () => Infinity;
+  /** Whether a spot lies inside the walls, where no Titan comes. */
+  isSafe: (x: number, z: number) => boolean = () => true;
   private readonly near: Townsperson[] = [];
   private ticks = 0;
   private lastClock: number;
@@ -139,7 +153,12 @@ export class Population implements SimulationSystem {
 
   get report(): PopulationReport {
     const outside = this.people.filter((person) => !person.isInside);
-    return { total: this.people.length, outside: outside.length, walking: outside.filter(({ path }) => path).length };
+    return {
+      total: this.people.length,
+      outside: outside.length,
+      walking: outside.filter(({ path }) => path).length,
+      sheltered: this.people.filter(({ sheltered }) => sheltered).length,
+    };
   }
 
   /** People who are close enough to bump into, for the player's controller. */
@@ -208,6 +227,7 @@ export class Population implements SimulationSystem {
   /** About once a second: has the hour for something else come, or is it time to move on? */
   private think(person: Townsperson, away: number): void {
     if (person.vanishing) return;
+    if (this.takeCover(person, away)) return;
     const { index } = dutyAt(person.resident, this.clock.hourOfDay);
     if (index !== person.duty) {
       person.duty = index;
@@ -230,6 +250,59 @@ export class Population implements SimulationSystem {
       return spot;
     }
     return null;
+  }
+
+  /**
+   * Outside the walls, people run indoors when a Titan comes near, and stay there until
+   * the land is calm again. @returns true while they do
+   */
+  private takeCover(person: Townsperson, away: number): boolean {
+    const danger = this.dangerAt(person.x, person.z);
+    if (person.sheltered) {
+      if (danger < CALM) return true;
+      person.sheltered = false;
+      person.fleeing = false;
+      // Back to whatever the hour says.
+      person.duty = -1;
+      return false;
+    }
+    if (!(danger < FLEE) || this.isSafe(person.x, person.z)) return false;
+    person.sheltered = true;
+    if (person.isInside) return true;
+    const shelter = this.shelterOf(person);
+    if (!shelter) {
+      person.sheltered = false;
+      return false;
+    }
+    this.reserve(person, shelter);
+    const from = this.streetAt(person);
+    const path = from && this.wayBetween(person, from, shelter);
+    if (path) {
+      this.setOut(person, path);
+      person.fleeing = true;
+    } else {
+      person.path = null;
+      if (person.shown > 0 && away < UNSEEN) person.vanishing = shelter;
+      else this.place(person, shelter);
+    }
+    return true;
+  }
+
+  /** The nearest door that this person may go in by: their own, or a neighbour's they visit. */
+  private shelterOf(person: Townsperson): Spot | null {
+    let best: Spot | null = null;
+    let nearest = Infinity;
+    for (const { spots } of person.resident.duties) {
+      for (const spot of spots) {
+        if (spot.doing !== 'inside') continue;
+        const distance = Math.hypot(spot.x - person.x, spot.z - person.z);
+        if (distance < nearest) {
+          best = spot;
+          nearest = distance;
+        }
+      }
+    }
+    return best;
   }
 
   private reserve(person: Townsperson, spot: Spot): void {
@@ -300,6 +373,7 @@ export class Population implements SimulationSystem {
   private arrive(person: Townsperson): void {
     person.path = null;
     person.dodge = 0;
+    person.fleeing = false;
     person.staying = this.currentDuty(person).stay * (0.6 + 0.8 * person.random.next());
   }
 
@@ -319,6 +393,8 @@ export class Population implements SimulationSystem {
       const seconds = since / this.hoursPerSecond;
       person.duty = index;
       person.vanishing = null;
+      person.sheltered = false;
+      person.fleeing = false;
       const { spots, stay } = this.currentDuty(person);
       person.stop = (spots.length > 1 ? Math.floor(seconds / (stay + 25)) : 0) % spots.length - 1;
       const previous = resident.duties[(index + resident.duties.length - 1) % resident.duties.length];
@@ -403,7 +479,9 @@ export class Population implements SimulationSystem {
     const turn = turned(Math.atan2(-wayX, -wayZ) - person.yaw);
     person.yaw = turned(person.yaw + Math.max(-3.4 * seconds, Math.min(3.4 * seconds, turn * ease(7, seconds))));
 
-    let wanted = resident.pace * Math.max(0.2, Math.cos(turn));
+    // Running for shelter: as fast as each person can.
+    const pace = person.fleeing ? Math.min(3.7, resident.pace * 2.5) : resident.pace;
+    let wanted = pace * Math.max(0.2, Math.cos(turn));
     wanted = Math.min(wanted, 0.35 + left * 0.9);
     if (isClose) wanted *= this.giveWay(person, wayX, wayZ, seconds);
     person.speed += (wanted - person.speed) * ease(wanted < person.speed ? 9 : 4, seconds);
@@ -467,7 +545,7 @@ export class Population implements SimulationSystem {
 
   private clipFor(person: Townsperson): Clip {
     const { spot } = person;
-    if (person.path) return person.speed > 0.18 ? CLIP.walk : CLIP.stand;
+    if (person.path) return person.speed > 2.1 ? CLIP.run : person.speed > 0.18 ? CLIP.walk : CLIP.stand;
     if (spot?.doing === 'tend') return CLIP.tend;
     if (spot?.doing === 'hoe') return CLIP.hoe;
     if (spot?.doing !== 'talk') return CLIP.stand;
@@ -550,6 +628,7 @@ export class Population implements SimulationSystem {
   describe(person: Townsperson): { role: string; activity: string } {
     const { name } = this.currentDuty(person);
     const roles = { seller: 'Market seller', shopper: 'Townsperson', craftsperson: 'Craftsperson', neighbour: 'Townsperson', guard: 'Guard', farmer: 'Farmer' };
+    if (person.fleeing) return { role: roles[person.resident.role], activity: 'Running from a Titan' };
     return { role: roles[person.resident.role], activity: person.path ? `On the way: ${name.toLowerCase()}` : name };
   }
 }

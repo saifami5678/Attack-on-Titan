@@ -609,6 +609,90 @@ await check('a townsperson can be inspected, and the others walk on', async () =
   return `${text.slice(0, 48)}; ${moved} of ${before.length} walkers moved`;
 });
 
+console.log('\nTitans');
+/** The Titan nearest to the observer that is fully there, and where it is. */
+const nearestTitan = () =>
+  page.evaluate(() => {
+    const { engine } = window.titanWorld;
+    const { eye } = engine;
+    const away = (t) => Math.hypot(t.x - eye.x, t.z - eye.z);
+    const active = engine.world.titans.titans.filter((t) => t.active && t.shown > 0.99);
+    const [titan] = active.sort((a, b) => away(a) - away(b));
+    return titan && { id: titan.id, x: titan.x, y: titan.y, z: titan.z, height: titan.height, yaw: titan.yaw, count: active.length };
+  });
+
+await check('Titans roam outside the walls, and one can be seen and inspected', async () => {
+  const titan = await nearestTitan();
+  expect(titan, 'there is no Titan in the land');
+  expect(titan.count >= 3 && titan.count <= 8, `${titan.count} Titans are in the land`);
+  // Hold the world still, then look at the Titan from in front of it.
+  await page.evaluate(() => window.titanWorld.engine.clock.setPaused(true));
+  const away = 2.2 * titan.height + 8;
+  const eye = { x: titan.x - Math.sin(titan.yaw) * away, z: titan.z - Math.cos(titan.yaw) * away };
+  eye.y = Math.max(titan.y + 0.6 * titan.height, (await page.evaluate(({ x, z }) => window.titanWorld.engine.world.heightAt(x, z), eye)) + 2);
+  await fly(eye, { x: titan.x, y: titan.y + 0.55 * titan.height, z: titan.z });
+  await wait(1500);
+  await page.screenshot({ path: join(OUTPUT, 'titan.png') });
+  const { titans } = await app.status();
+  expect(titans.drawn > 0, 'no Titan is drawn');
+  await page.evaluate(() => window.titanWorld.engine.inspect());
+  await wait(400);
+  const text = (await page.locator('.inspection').innerText()).replace(/\s+/g, ' ');
+  expect(/Titan/.test(text), `the panel says: ${text}`);
+  const outside = await page.evaluate(() => {
+    const { titans } = window.titanWorld.engine.world;
+    return titans.titans.filter((t) => t.active).every((t) => !titans.land.wall.isInside(t.x, t.z));
+  });
+  expect(outside, 'a Titan is inside the walls');
+  // How long the map of where Titans may walk takes to make here, while the world opens.
+  const landMs = await page.evaluate(() => {
+    const { world } = window.titanWorld.engine;
+    const Land = world.titans.land.constructor;
+    const started = performance.now();
+    new Land(world.data, world.plan);
+    return performance.now() - started;
+  });
+  await page.evaluate(() => window.titanWorld.engine.clock.setPaused(false));
+  return `${titan.count} Titans; ${titans.drawn} drawn; land map ${landMs.toFixed(0)} ms; ${text.slice(0, 60)}`;
+});
+
+await check('a Titan catches a player who stands still; they wake up safe inside the walls', async () => {
+  const titan = await nearestTitan();
+  // In front of the Titan, a little to the side, so that it has to turn and reach.
+  const spot = { x: titan.x - Math.sin(titan.yaw) * 16 + 3, z: titan.z - Math.cos(titan.yaw) * 16 };
+  spot.y = await page.evaluate(({ x, z }) => window.titanWorld.engine.world.heightAt(x, z), spot);
+  await fly({ x: spot.x + 3, y: spot.y + 4, z: spot.z + 3 }, spot);
+  await wait(300);
+  await page.evaluate(() => window.titanWorld.engine.becomePlayer());
+  await wait(300);
+  expect((await app.status()).mode === 'play', 'the player was not placed in front of the Titan');
+  const started = Date.now();
+  await page.waitForFunction(() => window.titanWorld.engine.status.caught, null, { timeout: 60_000 });
+  const caughtAfter = (Date.now() - started) / 1000;
+  await wait(1250);
+  const dark = await landBrightness('caught');
+  await page.waitForFunction(() => !window.titanWorld.engine.status.caught, null, { timeout: 10_000 });
+  await wait(600);
+  const awake = await page.evaluate(() => {
+    const { engine } = window.titanWorld;
+    const { body, titans, mode } = engine.status;
+    return {
+      inside: engine.world.titans.land.wall.isInside(body.x, body.z),
+      following: titans.following,
+      mode,
+      notice: document.querySelector('.notice')?.textContent ?? '',
+    };
+  });
+  const light = await landBrightness('woken-up');
+  expect(dark < 12, `the picture is not dark while caught (${dark.toFixed(0)})`);
+  expect(awake.inside, 'the player did not wake up inside the walls');
+  expect(awake.mode === 'play', `the mode is ${awake.mode}`);
+  expect(awake.following === 0, `${awake.following} Titans still follow the player`);
+  expect(/inside the walls/.test(awake.notice), `the notice says: ${awake.notice}`);
+  expect(light > dark + 20, `the picture did not come back (${light.toFixed(0)})`);
+  return `caught after ${caughtAfter.toFixed(0)} s; brightness ${dark.toFixed(0)} while dark, ${light.toFixed(0)} after waking`;
+});
+
 console.log('\nInterface');
 await check('F3 shows the debug panel and H hides the interface', async () => {
   await page.keyboard.press('F3');
@@ -636,7 +720,7 @@ await check('M opens the menu, the world waits, and Continue returns to the same
   await page.locator('.mode-resume').click();
   await wait(500);
   const after = await app.status();
-  expect(after.mode === 'observe', `mode is ${after.mode}`);
+  expect(after.mode === before.mode, `mode is ${after.mode}, was ${before.mode}`);
   expect(flatDistance(before.position, after.position) < 1, 'the position changed');
 });
 

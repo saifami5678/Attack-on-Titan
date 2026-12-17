@@ -15,6 +15,7 @@ import { AMBIENCE, DAY_BIRDS, FOOTSTEPS, MUSIC, NIGHT_BIRDS, SPLASHES } from '..
 import { DEFAULT_SETTINGS, sanitizeSettings } from '../../src/core/Configuration';
 import type { GroundKind } from '../../src/world/GroundRules';
 import { SeededRandom } from '../../src/world/WorldSeed';
+import { THUD_SECONDS, titanStepSamples } from '../../src/audio/TitanSteps';
 
 const rms = (values: Float32Array, from = 0, to = values.length): number => {
   let sum = 0;
@@ -190,5 +191,35 @@ describe('sound settings', () => {
     expect(settings.soundVolume).toBe(1);
     expect(settings.musicVolume).toBe(0);
     expect(settings.musicOn).toBe(DEFAULT_SETTINGS.musicOn);
+  });
+});
+
+describe('the footfalls of Titans', () => {
+  it('are deep thuds that start at once, peak at 0.9 and end in silence', () => {
+    const rate = 48_000;
+    const samples = titanStepSamples(rate, 0);
+    expect(samples.length).toBe(Math.round(THUD_SECONDS * rate));
+    let peak = 0;
+    let at = 0;
+    samples.forEach((value, i) => {
+      expect(Number.isFinite(value)).toBe(true);
+      if (Math.abs(value) > peak) [peak, at] = [Math.abs(value), i];
+    });
+    expect(peak).toBeCloseTo(0.9, 5);
+    expect(at / rate).toBeLessThan(0.1);
+    expect(Math.abs(samples[samples.length - 1])).toBeLessThan(1e-6);
+    // Deep: neighbouring samples hardly differ.
+    let power = 0;
+    let change = 0;
+    for (let i = 1; i < samples.length; i += 1) {
+      power += samples[i] * samples[i];
+      change += (samples[i] - samples[i - 1]) ** 2;
+    }
+    const frequency = (Math.sqrt(change / power) * rate) / (2 * Math.PI);
+    console.info(`A Titan's footfall: most of its sound lies around ${frequency.toFixed(0)} Hz`);
+    expect(frequency).toBeLessThan(250);
+    // Every variant is a little different, and the same each time.
+    expect(titanStepSamples(rate, 1)[2000]).not.toBe(samples[2000]);
+    expect(titanStepSamples(rate, 0)[2000]).toBe(samples[2000]);
   });
 });

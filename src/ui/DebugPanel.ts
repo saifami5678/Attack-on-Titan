@@ -16,7 +16,7 @@ export class DebugPanel {
     this.root.setAttribute('aria-label', 'Debug information');
     this.addGroup('Speed', ['Frame', 'Processor', 'Graphics chip', 'Physics']);
     this.addGroup('Picture', ['Resolution', 'Draw calls', 'Triangles', 'GPU objects', 'Exposure']);
-    this.addGroup('World', ['View', 'Player', 'Body', 'Cell', 'Land detail', 'Rocks', 'Trees', 'Buildings']);
+    this.addGroup('World', ['View', 'Player', 'Body', 'Cell', 'Land detail', 'Rocks', 'Trees', 'Buildings', 'Townspeople', 'Titans']);
     this.addGroup('Simulation', ['Updates', 'Rate', 'Sky calculation', 'World built in']);
     this.addGroup('Sound', ['Sound', 'Loudest', 'Music']);
     this.addGroup('System', ['Memory', 'Chip']);
@@ -77,7 +77,14 @@ export class DebugPanel {
     const people = status.townspeople;
     this.set(
       'Townspeople',
-      `${people.drawn} drawn (${people.detailed} in detail), ${people.outside} of ${people.total} outside, ${people.walking} walking, ${people.solid} solid`,
+      `${people.drawn} drawn (${people.detailed} in detail), ${people.outside} of ${people.total} outside, ${people.walking} walking, ${people.sheltered} sheltering, ${people.solid} solid`,
+    );
+    const { titans } = status;
+    this.set(
+      'Titans',
+      titans.present === 0
+        ? 'none'
+        : `${titans.present} in the land, ${titans.drawn} drawn, nearest ${Math.round(titans.nearest)} m, ${titans.following} following you`,
     );
 
     this.set('Updates', status.simulationSteps.toLocaleString('en'));

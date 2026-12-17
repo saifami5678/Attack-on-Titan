@@ -7,7 +7,8 @@ This is **Phase 3, in progress**. Phase 1 made the land, sky, light, physics, co
 clock. Phase 2 added water, a walled town, roads, trees and a person you can become. Phase 3
 is bringing the world to life. So far the person moves more naturally on stairs, on slopes,
 in turns and when running, the land looks more natural, the world can be heard, the town
-has people who go about their day, and it all runs faster on small computers.
+has people who go about their day, Titans roam the land outside the walls, and it all runs
+faster on small computers.
 
 - **Land:** a valley ringed by mountains, with sharp ridges, gullies cut by rain, bands of
   cliffs and slopes of loose stones below them. Rolling foothills lead down to a valley
@@ -43,7 +44,20 @@ has people who go about their day, and it all runs faster on small computers.
   Nine different figures wear clothes in many colours. You cannot walk through them, and in
   Observe mode a click on a person says who they are and what they are doing.
 
-There are no creatures yet: the Titans come next.
+- **Titans:** three to eight giants roam the land outside the walls; each day of the world
+  brings a different number. They are 4 to 15 metres tall, smooth and unclothed like shop
+  mannequins, in five original body shapes and five skin colours. They wander across the
+  meadows, rest, and now and then come to stand at the wall and stare up at it. They never
+  get past the wall, and they keep well away from the two gates. Their footsteps are deep
+  thuds that carry far. Farmers run indoors when a Titan comes within about 260 metres and
+  stay there until it has gone; no Titan ever touches a townsperson.
+
+  A Titan that sees you outside the walls (about 130 metres in the open, much less among
+  trees) follows you and reaches down for you. Running away works: the fastest Titans are
+  slower than a running person. Hiding in a forest helps, and inside the walls you are
+  safe. If a Titan catches you, the picture fades to black and you wake up safe on the
+  market square. In Observe mode a click on a Titan says how tall it is and what it is
+  doing.
 
 ## Start it
 
@@ -134,6 +148,10 @@ All settings are in the main menu and are remembered after you close the browser
 - Townspeople do not speak, and they cannot be followed into a house: at the door they
   fade away, and they come out again when their next task begins. Nobody crosses the
   bridge yet.
+- Titans are not solid: you can walk through their legs, and they walk through the trees
+  of light woods instead of pushing them aside. The town gates are open archways with no
+  doors; Titans simply never go near them. Titans have no story yet; that comes in
+  Phase 4.
 
 ## If something goes wrong
 
@@ -167,8 +185,8 @@ domain (CC0, or works of the US National Park Service):
   [ground](art/materials/ground/SOURCES.md),
   [buildings](art/materials/structures/SOURCES.md) and
   [trees](public/assets/textures/trees/SOURCES.md).
-- Body, skin, hair and clothes from the MakeHuman community. See
-  [people](public/assets/models/SOURCES.md).
+- Body, skin, hair and clothes of the people, and the bodies of the Titans, from the
+  MakeHuman community. See [people](public/assets/models/SOURCES.md).
 - Birdsong, crickets, the stream and wind in trees recorded by the National Park Service;
   footsteps by Fantozzi, Kenney and Corsica_S; splashes by rubberduck; lake and river waves
   by RandomMind; music by Kistol, pmiller, The Cynic Project and Joth. See
@@ -178,5 +196,5 @@ domain (CC0, or works of the US National Park Service):
   [water](public/assets/audio/water/SOURCES.md) and
   [music](public/assets/audio/music/SOURCES.md).
 
-The landscape, town, wall, bridge, trees, all movement and the wind are made by this
-project's own code. The project contains no material from any film, series or game.
+The landscape, town, wall, bridge, trees, all movement, the wind and the Titans' footsteps
+are made by this project's own code. The project contains no material from any film, series or game.

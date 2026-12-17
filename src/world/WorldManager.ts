@@ -21,12 +21,15 @@ import type { QualityPreset } from '../rendering/QualityPresets';
 import { RockField, rockMatrix } from '../rendering/RockField';
 import { Sky } from '../rendering/Sky';
 import { Structures } from '../rendering/Structures';
+import { TitanDrawing } from '../rendering/TitanDrawing';
 import { createTerrainMaterial, type MaterialTextures } from '../rendering/TerrainMaterial';
 import { createWorldUniforms } from '../rendering/WorldShading';
 import { loadTreeTexture } from '../rendering/TreeTextures';
 import { WallHorizon } from '../rendering/WallHorizon';
 import { Water } from '../rendering/Water';
 import type { PhysicsManager } from '../physics/PhysicsManager';
+import { TitanLand } from '../titans/TitanLand';
+import { TitanSystem } from '../titans/TitanSystem';
 import { moonDirection, moonIllumination, sunDirection } from '../simulation/Celestial';
 import type { SimulationSystem } from '../simulation/SimulationManager';
 import { SECONDS_PER_DAY, type SimulationClock } from '../simulation/SimulationClock';
@@ -100,6 +103,11 @@ export class WorldManager implements SimulationSystem {
   private poseTexture: DataTexture | null = null;
   private townspeople: Population | null = null;
   private crowd: Crowd | null = null;
+  /** The figures of the Titans and their movements; loaded once. */
+  private titanFolk: Promise<Townsfolk> | null = null;
+  private titanPoses: DataTexture | null = null;
+  private titanSystem: TitanSystem | null = null;
+  private titanDrawing: TitanDrawing | null = null;
 
   private readonly lastSun = new Vector3(0, 0, 0);
   /** The clock's count of jumps when the light last asked for, and the light shown, were calculated. */
@@ -162,10 +170,21 @@ export class WorldManager implements SimulationSystem {
     return this.crowd?.counts ?? { drawn: 0, detailed: 0 };
   }
 
+  /** The Titans, or null before there is a world. */
+  get titans(): TitanSystem | null {
+    return this.titanSystem;
+  }
+
+  /** Titans drawn in the last picture. */
+  get titansDrawn(): number {
+    return this.titanDrawing?.count ?? 0;
+  }
+
   /** Simulated motion: wind and clouds only move while the simulation runs, and so do people. */
   step(realSeconds: number, simulatedSeconds: number): void {
     this.motionSeconds += realSeconds * Math.min(8, Math.max(1, this.clock.timeScale));
     this.townspeople?.step(realSeconds, simulatedSeconds);
+    this.titanSystem?.step(realSeconds, simulatedSeconds);
   }
 
   /** Generates a new world from a seed, replacing the current one. */
@@ -179,6 +198,10 @@ export class WorldManager implements SimulationSystem {
     const townsfolk = (this.townsfolk ??= loadTownsfolk());
     townsfolk.catch(() => {
       this.townsfolk = null;
+    });
+    const titanFolk = (this.titanFolk ??= loadTownsfolk('titan'));
+    titanFolk.catch(() => {
+      this.titanFolk = null;
     });
     const report = (): void =>
       onProgress(now.land * 0.75 + now.files * 0.2, now.land >= 1 && now.files < 1 ? now.download : now.stage);
@@ -204,6 +227,8 @@ export class WorldManager implements SimulationSystem {
     this.applyQuality(preset);
     onProgress(0.97, 'Waking the townspeople');
     await this.settleTown(data, await townsfolk, preset);
+    onProgress(0.98, 'Letting the Titans out');
+    await this.releaseTitans(data, await titanFolk, preset);
     this.lastSun.set(0, 0, 0);
     await this.refreshEnvironment(0.01);
     onProgress(1, 'Ready');
@@ -242,6 +267,38 @@ export class WorldManager implements SimulationSystem {
     this.applyQuality(preset);
     const folk = await this.townsfolk;
     if (folk && this.townspeople) await this.dressCrowd(folk, preset);
+    const titanFolk = await this.titanFolk;
+    if (titanFolk && this.titanSystem) this.drawTitans(titanFolk, preset);
+  }
+
+  /** Plans where Titans can walk in this world, and puts the Titans of the day in the land. */
+  private async releaseTitans(data: WorldData, folk: Townsfolk, preset: QualityPreset): Promise<void> {
+    const land = new TitanLand(data, data.plan);
+    const figures = folk.shapes.map(({ name, height, eyes }, index) => ({ name, height, eyes: eyes.y, stride: folk.strides[index] }));
+    const titans = new TitanSystem(land, figures, this.clock, data.seed);
+    const people = this.townspeople;
+    if (people) {
+      people.dangerAt = (x, z) => titans.nearestTo(x, z);
+      people.isSafe = (x, z) => land.wall.isInside(x, z);
+      titans.bystanders = people.people;
+    }
+    this.titanSystem = titans;
+    this.drawTitans(folk, preset);
+  }
+
+  private drawTitans(folk: Townsfolk, preset: QualityPreset): void {
+    this.titanPoses ??= createPoseTexture(folk.poses);
+    const drawing = new TitanDrawing(folk.shapes, this.titanPoses, this.uniforms, preset);
+    this.removeTitanDrawing();
+    this.titanDrawing = drawing;
+    this.scene.add(drawing.group);
+  }
+
+  private removeTitanDrawing(): void {
+    if (!this.titanDrawing) return;
+    this.scene.remove(this.titanDrawing.group);
+    this.titanDrawing.dispose();
+    this.titanDrawing = null;
   }
 
   /** Plans who lives in the town of this world, and puts everybody where the hour says. */
@@ -329,6 +386,8 @@ export class WorldManager implements SimulationSystem {
     this.removeGroundCover();
     this.removeCrowd();
     this.townspeople = null;
+    this.removeTitanDrawing();
+    this.titanSystem = null;
     if (this.terrain) this.scene.remove(this.terrain.group);
     this.terrain?.dispose();
     this.terrain = null;
@@ -490,6 +549,7 @@ export class WorldManager implements SimulationSystem {
     this.uniforms.uLampPower.value = this.lampPower;
     this.structures?.update(camera, viewer, zoom, this.litWindows, this.clock.hourOfDay, horizon);
     if (this.townspeople) this.crowd?.update(this.townspeople.people, camera, viewer, horizon);
+    if (this.titanSystem) this.titanDrawing?.update(this.titanSystem.titans, camera, viewer, horizon);
   }
 
   /** Street lamps are lit at dusk and put out after sunrise: 0 off, 1 fully lit. */
@@ -572,6 +632,20 @@ export class WorldManager implements SimulationSystem {
     return exponent === 0
       ? fraction / 16_777_216
       : Math.pow(2, exponent - 15) * (1 + fraction / 1024);
+  }
+
+  /** A place inside the walls, on the square in front of the hall, for somebody to wake up in. */
+  findSafePlace(): { position: Vector3; yaw: number } | null {
+    const plan = this.plan;
+    if (!plan) return null;
+    const { plaza, hall } = plan.townPlan;
+    const away = Math.hypot(hall.x - plaza.x, hall.z - plaza.z) || 1;
+    // Between the well and the market stalls.
+    const x = plaza.x + ((hall.x - plaza.x) / away) * 10;
+    const z = plaza.z + ((hall.z - plaza.z) / away) * 10;
+    const ground = this.heightAt(x, z) ?? 0;
+    // Looking across the square, past the well.
+    return { position: new Vector3(x, ground + 0.05, z), yaw: Math.atan2(-(plaza.x - x), -(plaza.z - z)) };
   }
 
   findStartingPlace(): StartingPlace {

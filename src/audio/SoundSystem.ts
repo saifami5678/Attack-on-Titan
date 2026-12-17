@@ -35,6 +35,7 @@ import {
   type SoundPoint,
   type StepSound,
 } from './SoundMath';
+import { titanStepSamples } from './TitanSteps';
 import { LoopVoice, playOnce, type LoopOptions } from './Voices';
 import { planWaterSounds, type WaterSoundMap } from './WaterSounds';
 import { Wind } from './Wind';
@@ -78,6 +79,7 @@ export interface SoundStatus {
   lastStep: StepSound | 'water' | null;
   splashes: number;
   birdCalls: number;
+  titanSteps: number;
   music: { state: MusicState; piece: string | null; silenceLeft: number; problems: readonly string[] };
 }
 
@@ -109,6 +111,8 @@ export class SoundSystem {
   private readonly loops: Partial<Record<AmbienceName, LoopVoice>> = {};
   private readonly steps: Partial<Record<StepSound, AudioBuffer[]>> = {};
   private splashSounds: AudioBuffer[] = [];
+  /** Footfalls of Titans, made in code. */
+  private titanThuds: AudioBuffer[] = [];
   private dayBirds: AudioBuffer[] = [];
   private nightBirds: { owl?: AudioBuffer; poorwill?: AudioBuffer } = {};
   private expected = 0;
@@ -127,6 +131,7 @@ export class SoundSystem {
   private footstepCount = 0;
   private splashCount = 0;
   private birdCount = 0;
+  private titanStepCount = 0;
   private lastStep: SoundStatus['lastStep'] = null;
 
   constructor(
@@ -170,6 +175,12 @@ export class SoundSystem {
 
     this.library = new SoundLibrary(context);
     this.wind = new Wind(context, this.worldBus);
+    this.titanThuds = [0, 1, 2].map((variant) => {
+      const samples = titanStepSamples(context.sampleRate, variant);
+      const buffer = context.createBuffer(1, samples.length, context.sampleRate);
+      buffer.copyToChannel(samples, 0);
+      return buffer;
+    });
     this.music = new MusicPlayer(context, this.musicBus);
     this.applyVolumes(this.configuration.settings);
     this.loadEverything();
@@ -374,6 +385,26 @@ export class SoundSystem {
     if (waterDepth <= 0.03) this.lastStep = surface;
   }
 
+  /** A Titan's foot comes down. Bigger Titans sound deeper and carry further. */
+  titanStep(x: number, y: number, z: number, height: number, distance: number): void {
+    const { context, worldBus, random, titanThuds } = this;
+    if (!context || !worldBus || titanThuds.length === 0) return;
+    const index = pickOther(titanThuds.length, this.lastPick.get('titan') ?? -1, random.next());
+    this.lastPick.set('titan', index);
+    const big = smoothstep(4, 15, height);
+    playOnce(context, worldBus, {
+      buffer: titanThuds[index],
+      level: 0.55 + 0.45 * big,
+      rate: 1.15 - 0.35 * big + random.range(-0.04, 0.04),
+      x,
+      y,
+      z,
+      near: 6 + 1.6 * height,
+      cutoff: airCutoff(distance),
+    });
+    this.titanStepCount += 1;
+  }
+
   /** Water splashes: a swimming stroke, a step in the shallows or a jump into the lake. */
   splash(x: number, y: number, z: number, strength: number): void {
     const { context, worldBus, random, splashSounds } = this;
@@ -430,6 +461,7 @@ export class SoundSystem {
       lastStep: this.lastStep,
       splashes: this.splashCount,
       birdCalls: this.birdCount,
+      titanSteps: this.titanStepCount,
       music: this.music?.status ?? { state: 'resting', piece: null, silenceLeft: 0, problems: [] },
     };
   }

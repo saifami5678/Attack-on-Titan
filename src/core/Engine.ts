@@ -19,6 +19,7 @@ import { SimulationClock } from '../simulation/SimulationClock';
 import { SimulationManager } from '../simulation/SimulationManager';
 import { regionAddressAt, type RegionAddress } from '../world/WorldCoordinates';
 import { WorldManager } from '../world/WorldManager';
+import { smoothstep } from '../world/Noise';
 import {
   SETTING_RANGES,
   TIME_SCALE_STEPS,
@@ -72,7 +73,18 @@ export interface EngineStatus {
   grounded: boolean;
   exposure: number;
   sound: SoundStatus;
-  townspeople: { total: number; outside: number; walking: number; drawn: number; detailed: number; solid: number };
+  townspeople: {
+    total: number;
+    outside: number;
+    walking: number;
+    sheltered: number;
+    drawn: number;
+    detailed: number;
+    solid: number;
+  };
+  titans: { present: number; following: number; nearest: number; drawn: number };
+  /** True from the moment a Titan catches the player until they are awake again. */
+  caught: boolean;
 }
 
 /** Simulated start: a late-spring morning. */
@@ -89,6 +101,11 @@ const STAND_STILL: MoveIntent = { strafe: 0, advance: 0, sprint: false };
 const WAITING_FRAME_SECONDS = 0.5;
 /** The observer keeps this far above water. */
 const ABOVE_WATER = 0.35;
+/**
+ * Seconds after a Titan catches the player: the picture is dark at `dark`, the player is
+ * moved inside the walls at `move`, and the picture comes back from `wake` to `light`.
+ */
+const CATCH = { dark: 1.2, move: 1.4, wake: 2.2, light: 4.2 };
 
 /** Lets the browser show what has changed before something slow begins. */
 const nextPicture = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 30));
@@ -132,6 +149,8 @@ export class Engine {
   private smoothedFrame = 1 / 60;
   private cpuMilliseconds = 0;
   private physicsMilliseconds = 0;
+  /** Seconds since a Titan caught the player, or -1. */
+  private caughtSeconds = -1;
   private readonly chipName: string;
 
   constructor(
@@ -230,6 +249,12 @@ export class Engine {
         population.player = this.player.position;
         population.onFootstep = (person) => this.sound.footfall(new Vector3(person.x, person.y, person.z), person.speed, 0);
       }
+      const { titans } = this.world;
+      if (titans) {
+        titans.onCatch = () => this.caught();
+        titans.onFootstep = (titan, distance) => this.sound.titanStep(titan.x, titan.y, titan.z, titan.height, distance);
+      }
+      this.caughtSeconds = -1;
       this.trunks.update(start.position.x, start.position.z);
       // The first step registers all solid objects so nothing can be fallen through.
       this.physics.step(1 / 60);
@@ -485,14 +510,18 @@ export class Engine {
 
   private fixedUpdate(seconds: number): void {
     if (this.frozen) return;
+    const { titans } = this.world;
+    // Titans only see somebody who is being played, and not while that person is being carried off.
+    if (titans) titans.player = this.currentMode === 'play' && this.caughtSeconds < 0 ? (this.player?.position ?? null) : null;
     this.simulation.step(seconds);
     // The player's body is part of the simulated world, so pausing holds it too.
     if (this.clock.paused || !this.player || !this.physics) return;
+    this.advanceCatch(seconds);
     const started = performance.now();
     const { settings } = this.configuration;
     // Left alone, the body stays behind and keeps standing or floating by itself.
     const intent: MoveIntent =
-      this.currentMode === 'play'
+      this.currentMode === 'play' && this.caughtSeconds < 0
         ? {
             strafe: this.input.axis('left', 'right'),
             advance: this.input.axis('back', 'forward'),
@@ -525,8 +554,9 @@ export class Engine {
       this.applyRenderSize();
     }
     this.updateViewer(seconds, blend);
-    const { population } = this.world;
+    const { population, titans } = this.world;
     if (population) Object.assign(population.viewer, { x: this.eye.x, y: this.eye.y, z: this.eye.z });
+    if (titans) Object.assign(titans.viewer, { x: this.eye.x, y: this.eye.y, z: this.eye.z });
     const ground = this.world.heightAt(this.eye.x, this.eye.z);
     this.rig.setClearance(
       this.currentMode === 'observe' && ground !== null ? this.eye.y - ground : 1,
@@ -550,7 +580,7 @@ export class Engine {
       this.world.scene,
       this.rig.camera,
       {
-        exposure: lighting.exposure,
+        exposure: lighting.exposure * (1 - this.blackout),
         night: nightAmount,
         // At night, too, the land would otherwise be lost against a moonlit sky.
         relief: Math.max(lighting.relief, nightAmount * 0.55),
@@ -649,6 +679,42 @@ export class Engine {
     this.body.showTo(this.eye);
   }
 
+  /** A Titan's hand closed on the player. */
+  private caught(): void {
+    if (this.caughtSeconds >= 0 || this.currentMode !== 'play') return;
+    this.caughtSeconds = 0;
+  }
+
+  /** How dark the picture is while the player is caught: 0 normal, 1 black. */
+  private get blackout(): number {
+    const t = this.caughtSeconds;
+    if (t < 0) return 0;
+    return smoothstep(0, CATCH.dark, t) * (1 - smoothstep(CATCH.wake, CATCH.light, t));
+  }
+
+  /** The picture fades out; in the dark, the player is moved to safety; then it fades back in. */
+  private advanceCatch(seconds: number): void {
+    if (this.caughtSeconds < 0) return;
+    const before = this.caughtSeconds;
+    this.caughtSeconds += seconds;
+    if (before < CATCH.move && this.caughtSeconds >= CATCH.move) this.wakeUpSafe();
+    if (this.caughtSeconds >= CATCH.light) this.caughtSeconds = -1;
+  }
+
+  private wakeUpSafe(): void {
+    const { player, physics } = this;
+    const place = this.world.findSafePlace();
+    if (!player || !physics || !place) return;
+    this.trunks?.update(place.position.x, place.position.z);
+    player.teleport(physics.findRoom(place.position, player.bodyCollider));
+    this.rig.yaw = place.yaw;
+    this.rig.pitch = 0;
+    this.body.moved(place.yaw);
+    this.body.resetCamera();
+    this.world.titans?.forget(30);
+    this.events.emit('notice', 'A Titan caught you. You wake up safe inside the walls.');
+  }
+
   /** The lowest the view may go: just above the ground, or above the water. */
   private lowestAt(x: number, z: number): number | null {
     const ground = this.world.heightAt(x, z);
@@ -693,10 +759,15 @@ export class Engine {
       exposure: this.world.lighting.exposure,
       sound: this.sound.status,
       townspeople: {
-        ...(this.world.population?.report ?? { total: 0, outside: 0, walking: 0 }),
+        ...(this.world.population?.report ?? { total: 0, outside: 0, walking: 0, sheltered: 0 }),
         ...this.world.crowdCounts,
         solid: this.people?.count ?? 0,
       },
+      titans: {
+        ...(this.world.titans?.report ?? { present: 0, following: 0, nearest: Infinity }),
+        drawn: this.world.titansDrawn,
+      },
+      caught: this.caughtSeconds >= 0,
     };
   }
 
