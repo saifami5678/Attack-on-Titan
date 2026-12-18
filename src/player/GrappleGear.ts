@@ -1,4 +1,5 @@
 import { Vector3 } from 'three';
+import { GRAVITY } from '../physics/PhysicsManager';
 
 /*
  * The grapple gear: an original design for crossing the land and the town quickly. A belt
@@ -87,6 +88,8 @@ const CLIMB_SPEED = 4;
 const CLIMB_INWARDS = 2.5;
 /** Highest that a climb lifts the feet above the top, for parapets and other things in the way. */
 const CLIMB_ABOVE = 2.5;
+/** A climber comes up over the edge no faster than it takes to rise this far above the top. */
+const CLIMB_OVERSHOOT = 1.1;
 /** A climb starts with the feet this far below the top, or this far below the hook if lower. */
 const CLIMB_BELOW_TOP = 3.5;
 const CLIMB_BELOW_HOOK = 2.5;
@@ -342,24 +345,27 @@ export class GrappleGear {
       const { inwards } = hook;
       const movingInwards = velocity.x * inwards.x + velocity.z * inwards.z;
       // The reel pulls until the wearer comes as fast as it winds; it never holds anybody back.
+      // Up over the top after climbing, it would only pull the wearer back over the edge.
       const wanted = windSpeed * smoothstep(ARRIVED, NEAR, distance);
       const coming = velocity.dot(toward);
-      if (coming < wanted) velocity.addScaledVector(toward, Math.min(wanted - coming, pull));
+      if (coming < wanted && !this.overTheTop(hook, feet)) velocity.addScaledVector(toward, Math.min(wanted - coming, pull));
       hook.climbing = this.climbs(hook, feet, movingInwards, grounded);
       if (hook.climbing) {
         // Pulled up against the edge of a roof or the wall: the wearer climbs over it.
         hook.climbed = true;
-        velocity.y = Math.max(velocity.y, CLIMB_SPEED);
+        // Fast enough to get up, but not flung high into the air when the reel came fast.
+        const fastest = Math.sqrt(2 * GRAVITY * Math.max(0, (hook.ledge ?? feet.y) + CLIMB_OVERSHOOT - feet.y));
+        velocity.y = Math.min(Math.max(velocity.y, CLIMB_SPEED), Math.max(CLIMB_SPEED, fastest));
         const along = velocity.x * inwards.x + velocity.z * inwards.z;
-        let wanted = Math.max(along, CLIMB_INWARDS);
+        let inward = Math.max(along, CLIMB_INWARDS);
         if (hook.ledge !== null && feet.y < hook.ledge + 0.25) {
           // Still below the top: out past anything that juts out above, such as a parapet.
           const beyond = (feet.x - hook.target.x) * inwards.x + (feet.z - hook.target.z) * inwards.z;
           const keep = -(hook.front + CLIMB_CLEARANCE);
-          wanted = Math.min(CLIMB_INWARDS, Math.max(-CLIMB_INWARDS, (keep - beyond) * 5));
+          inward = Math.min(CLIMB_INWARDS, Math.max(-CLIMB_INWARDS, (keep - beyond) * 5));
         }
-        velocity.x += inwards.x * (wanted - along);
-        velocity.z += inwards.z * (wanted - along);
+        velocity.x += inwards.x * (inward - along);
+        velocity.z += inwards.z * (inward - along);
       }
     }
     if (this.boosting && !grounded) velocity.addScaledVector(this.look, BOOST * seconds);
@@ -368,7 +374,7 @@ export class GrappleGear {
     for (const hook of holding) {
       toward.subVectors(reels, hook.target);
       const distance = toward.length();
-      if (hook.climbing) {
+      if (hook.climbing || this.overTheTop(hook, feet)) {
         hook.length = Math.max(hook.length, distance);
         continue;
       }
@@ -381,6 +387,15 @@ export class GrappleGear {
       const over = distance - hook.length;
       if (over > 0.01) velocity.addScaledVector(toward, -(over / seconds) * 0.5);
     }
+  }
+
+  /**
+   * True while a wearer who climbed with this hook is above the top beside it: the wire then
+   * pays out instead of pulling them back over the edge. Should they fall back below the top,
+   * it holds them again.
+   */
+  private overTheTop(hook: Hook, feet: Readonly<Vector3>): boolean {
+    return hook.climbed && hook.ledge !== null && feet.y > hook.ledge;
   }
 
   /** True once a wearer who climbed stands on the top itself, not on a parapet along its edge. */

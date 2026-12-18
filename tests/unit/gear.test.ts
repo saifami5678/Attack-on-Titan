@@ -179,17 +179,36 @@ describe('the grapple gear', () => {
     console.log(`On top of the 30 m wall after ${topAfter.toFixed(1)} s`);
   });
 
-  it('climbs past a parapet on top of the wall', () => {
+  it('climbs past a parapet on top of the wall, and the wire never pulls back over the edge', () => {
     const yard = createYard(new Vector3(0, FLOOR + 0.05, WALL.face + 12), { parapet: 'plain' });
     run(yard, 0.3, LET_GO, new Vector3(0, 0, -1));
     const look = lookAt(yard, 0, WALL.top - 1, WALL.face);
     expect(yard.gear.aim(yard.eye(), look, yard.player.position).ledge).toBeCloseTo(WALL.top, 1);
-    run(yard, 9, { ...LEFT, reel: true }, look);
+    let seconds = 0;
+    let above = Infinity;
+    let onWalkway = Infinity;
+    let lowestAfter = Infinity;
+    let backwards = 0;
+    run(yard, 9, { ...LEFT, reel: true }, look, STILL, () => {
+      seconds += STEP;
+      const { position, motion, grounded } = yard.player;
+      if (position.y > WALL.top + 0.3) above = Math.min(above, seconds);
+      if (seconds > above) {
+        lowestAfter = Math.min(lowestAfter, position.y);
+        // Once over the top, the body never moves back out towards the edge.
+        backwards = Math.max(backwards, motion.z);
+      }
+      if (grounded && position.z < WALL.face - 0.4 && Math.abs(position.y - WALL.top) < 0.2) onWalkway = Math.min(onWalkway, seconds);
+    });
     const { position } = yard.player;
     expect(yard.player.grounded).toBe(true);
     expect(position.y).toBeCloseTo(WALL.top, 0);
     // Behind the parapet, on the walkway.
     expect(position.z).toBeLessThan(WALL.face - 0.4);
+    expect(onWalkway - above).toBeLessThan(1.5);
+    expect(lowestAfter).toBeGreaterThan(WALL.top - 0.2);
+    expect(backwards).toBeLessThan(0.5);
+    console.log(`Over the parapet: above the top after ${above.toFixed(1)} s, on the walkway ${(onWalkway - above).toFixed(2)} s later`);
   });
 
   it('climbs out round a parapet that juts out on brackets, without catching the head under it', () => {
