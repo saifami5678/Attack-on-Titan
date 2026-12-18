@@ -167,11 +167,13 @@ Adding `?automation` to the address exposes `window.titanWorld` for tests.
   (`HookSearch.ts`, `ledge`), and measures how far anything below that top juts out
   (`front`), such as the great wall's parapets on brackets. Near the hook the wearer climbs
   over the edge, keeping out past what juts out until above the top, also past parapets,
-  and the hook lets go on top. Gas is used only to wind fast and to push in the air, and the
-  push works only once the gear has lifted the body, so an ordinary jump with Shift held
-  stays a jump. `Engine` reads the controls each fixed step (left/right mouse button or Q/E,
-  Space, Shift; the right button zooms only in Observe mode), and `HUD` shows the gas and
-  whether a hook would hold where the view points. Tests are in `tests/unit/gear.test.ts`.
+  and the hook lets go on top. A climb comes up no faster than it takes to rise about a
+  metre above the edge, and above the top the wire pays out instead of pulling back. Gas is
+  used only to wind fast and to push in the air, and the push works only once the gear has
+  lifted the body, so an ordinary jump with Shift held stays a jump. `Engine` reads the
+  controls each fixed step (left/right mouse button or Q/E, Space, Shift; the right button
+  zooms only in Observe mode), and `HUD` shows the gas and whether a hook would hold where
+  the view points. Tests are in `tests/unit/gear.test.ts`.
 - **Ready-made materials.** Ground and building photos are packed beforehand
   (`tools/pack-materials.mjs`) into BC7, which the graphics chip reads directly, with all
   smaller copies made. `MaterialLibrary` downloads `base.bin` always and `sharp.bin` only for

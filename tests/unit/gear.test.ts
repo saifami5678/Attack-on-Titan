@@ -188,15 +188,18 @@ describe('the grapple gear', () => {
     let above = Infinity;
     let onWalkway = Infinity;
     let lowestAfter = Infinity;
-    let backwards = 0;
+    let innermost = Infinity;
+    let retreat = 0;
     run(yard, 9, { ...LEFT, reel: true }, look, STILL, () => {
       seconds += STEP;
-      const { position, motion, grounded } = yard.player;
+      const { position, grounded } = yard.player;
       if (position.y > WALL.top + 0.3) above = Math.min(above, seconds);
       if (seconds > above) {
         lowestAfter = Math.min(lowestAfter, position.y);
-        // Once over the top, the body never moves back out towards the edge.
-        backwards = Math.max(backwards, motion.z);
+        // Once over the top, the body never goes back out towards the edge, apart from the
+        // centimetre or two that the physics may push it off the parapet's face.
+        innermost = Math.min(innermost, position.z);
+        retreat = Math.max(retreat, position.z - innermost);
       }
       if (grounded && position.z < WALL.face - 0.4 && Math.abs(position.y - WALL.top) < 0.2) onWalkway = Math.min(onWalkway, seconds);
     });
@@ -207,7 +210,7 @@ describe('the grapple gear', () => {
     expect(position.z).toBeLessThan(WALL.face - 0.4);
     expect(onWalkway - above).toBeLessThan(1.5);
     expect(lowestAfter).toBeGreaterThan(WALL.top - 0.2);
-    expect(backwards).toBeLessThan(0.5);
+    expect(retreat).toBeLessThan(0.05);
     console.log(`Over the parapet: above the top after ${above.toFixed(1)} s, on the walkway ${(onWalkway - above).toFixed(2)} s later`);
   });
 

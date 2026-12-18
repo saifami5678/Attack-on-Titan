@@ -15,7 +15,11 @@ const profile = mkdtempSync(join(tmpdir(), 'titan-world-test-'));
 let failures = 0;
 let passes = 0;
 
+/** The check that was running when each console problem appeared, for finding its cause. */
+const problemTimes = new Map();
+
 async function check(name, run) {
+  const seen = app?.problems.length ?? 0;
   try {
     const detail = await run();
     passes += 1;
@@ -24,6 +28,7 @@ async function check(name, run) {
     failures += 1;
     console.log(`  FAIL  ${name}\n        ${error instanceof Error ? error.message : error}`);
   }
+  for (const problem of app?.problems.slice(seen) ?? []) if (!problemTimes.has(problem)) problemTimes.set(problem, name);
 }
 
 function expect(condition, message) {
@@ -147,11 +152,14 @@ await check('the Play button puts you in the player\'s body', async () => {
 
 await check('W walks at a sensible speed', async () => {
   const before = await app.status();
+  const started = Date.now();
   const during = await hold(['KeyW'], 2000);
+  // On a busy computer the key may be let go a little late, so this goes by the time it was held.
+  const held = (Date.now() - started) / 1000;
   const moved = flatDistance(before.body, (await app.status()).body);
   expect(during.speed > 1.2 && during.speed < 1.8, `speed is ${during.speed.toFixed(2)} m/s`);
-  expect(moved > 2 && moved < 4.5, `moved ${moved.toFixed(2)} m`);
-  return `${during.speed.toFixed(2)} m/s, ${moved.toFixed(1)} m in 2 s`;
+  expect(moved > 2 && moved < 1.8 * held + 0.5, `moved ${moved.toFixed(2)} m in ${held.toFixed(1)} s`);
+  return `${during.speed.toFixed(2)} m/s, ${moved.toFixed(1)} m in ${held.toFixed(1)} s`;
 });
 
 await check('S, A and D walk in their own directions, and the body turns that way', async () => {
@@ -781,13 +789,23 @@ await check('a hook holds on the great wall and pulls the player up onto its wal
   await page.keyboard.down('Space');
   let held = false;
   let highest = -Infinity;
+  // Gas refills quickly on the ground inside the walls, so the lowest it went is what counts.
+  let lowestGas = 1;
+  let pictured = false;
   const started = Date.now();
-  while (Date.now() - started < 7000) {
+  // A busy computer draws few pictures and the world then runs slower than the clock, so
+  // this waits until the player stands on the walkway, or at most 15 seconds.
+  while (Date.now() - started < 15_000) {
     await wait(250);
-    const { gear, body } = await app.status();
+    const { gear, body, grounded } = await app.status();
     held ||= gear.left === 'holding';
     highest = Math.max(highest, body.y);
-    if (Date.now() - started > 900 && Date.now() - started < 1200) await page.screenshot({ path: join(OUTPUT, 'gear-climbing.png') });
+    lowestGas = Math.min(lowestGas, gear.gas);
+    if (!pictured && Date.now() - started > 900) {
+      pictured = true;
+      await page.screenshot({ path: join(OUTPUT, 'gear-climbing.png') });
+    }
+    if (held && grounded && gear.left !== 'holding' && Math.abs(body.y - walkway) < 1.5) break;
   }
   await page.keyboard.up('Space');
   await page.keyboard.up('KeyQ');
@@ -797,8 +815,8 @@ await check('a hook holds on the great wall and pulls the player up onto its wal
   expect(held, 'the hook never held');
   expect(after.grounded, 'the player is not standing');
   expect(Math.abs(after.body.y - walkway) < 1.5, `the feet are at ${after.body.y.toFixed(1)} m (at most ${highest.toFixed(1)} m), the walkway at ${walkway.toFixed(1)} m`);
-  expect(after.gear.gas < 1, 'no gas was used to reel in');
-  return `up ${(walkway - spot.y).toFixed(0)} m onto the walkway; gas left ${(after.gear.gas * 100).toFixed(0)}%`;
+  expect(lowestGas < 1, 'no gas was used to reel in');
+  return `up ${(walkway - spot.y).toFixed(0)} m onto the walkway; gas went down to ${(lowestGas * 100).toFixed(0)}%`;
 });
 
 await check('the gear is heard, and the mark shows when a hook would not reach', async () => {
@@ -906,7 +924,10 @@ await check('settings are kept after closing and reopening', async () => {
 
 await check('no errors or warnings in the browser console', async () => {
   problems.push(...app.problems);
-  expect(problems.length === 0, problems.slice(0, 8).join('\n        '));
+  const counted = new Map();
+  for (const problem of problems) counted.set(problem, (counted.get(problem) ?? 0) + 1);
+  const listed = [...counted].map(([problem, times]) => `${problem}${times > 1 ? ` (${times} times)` : ''}${problemTimes.has(problem) ? `, during "${problemTimes.get(problem)}"` : ''}`);
+  expect(problems.length === 0, listed.slice(0, 8).join('\n        '));
 });
 
 await app.close();
