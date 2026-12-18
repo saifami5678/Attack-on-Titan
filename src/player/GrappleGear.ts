@@ -27,6 +27,11 @@ export interface HookTarget {
    * A climber keeps out beyond it until above the top.
    */
   front: number;
+  /**
+   * Level direction straight into the face that the hook bit, along which `front` is measured
+   * and a climber goes over the top. Null on a top itself or a tree: the hook's flight is used.
+   */
+  inwards: Vector3 | null;
 }
 
 /** Finds the first thing along a line, up to `reach` metres. `direction` has length 1. */
@@ -90,6 +95,8 @@ const CLIMB_INWARDS = 2.5;
 const CLIMB_ABOVE = 2.5;
 /** A climber comes up over the edge no faster than it takes to rise this far above the top. */
 const CLIMB_OVERSHOOT = 1.1;
+/** How quickly, per second, sliding sideways along a wall dies away while climbing. */
+const CLIMB_STEADYING = 4;
 /** A climb starts with the feet this far below the top, or this far below the hook if lower. */
 const CLIMB_BELOW_TOP = 3.5;
 const CLIMB_BELOW_HOOK = 2.5;
@@ -123,7 +130,7 @@ export class Hook {
   climbing = false;
   /** The wearer climbed with this hook since it bit, so it lets go once they stand on top. */
   climbed = false;
-  /** Level direction in which the hook flew: into the wall it bit. Climbing goes that way. */
+  /** Level direction into the wall it bit: straight into its face, or else the way the hook flew. Climbing goes that way. */
   readonly inwards = new Vector3();
   /** Longest the wire may be while it holds. */
   length = 0;
@@ -135,22 +142,23 @@ export class Hook {
 
   constructor(readonly side: 'left' | 'right') {}
 
-  /** Sends the hook from the reel towards a target. */
-  fire(reels: Vector3, target: Vector3, grips: boolean, ledge: number | null, front = 0): void {
+  /** Sends the hook from the reel towards what it would meet there. */
+  fire(reels: Vector3, aim: Aim): void {
     this.state = 'flying';
     this.head.copy(reels);
-    this.target.copy(target);
-    this.grips = grips;
-    this.ledge = ledge;
-    this.front = front;
+    this.target.copy(aim.point);
+    this.grips = aim.reaches && aim.grips;
+    this.ledge = aim.ledge;
+    this.front = aim.front;
     this.climbing = false;
     this.climbed = false;
-    this.direction.subVectors(target, reels);
+    this.direction.subVectors(aim.point, reels);
     this.distance = this.direction.length();
     this.direction.divideScalar(Math.max(1e-6, this.distance));
     this.out = 0;
     const level = Math.hypot(this.direction.x, this.direction.z);
-    if (level > 0.05) this.inwards.set(this.direction.x / level, 0, this.direction.z / level);
+    if (aim.inwards) this.inwards.copy(aim.inwards);
+    else if (level > 0.05) this.inwards.set(this.direction.x / level, 0, this.direction.z / level);
     else this.inwards.set(0, 0, 0);
   }
 
@@ -208,6 +216,8 @@ export interface Aim {
   ledge: number | null;
   /** How far the thing there juts out towards the wearer below that top (`HookTarget.front`). */
   front: number;
+  /** Level direction straight into the face there, or null (`HookTarget.inwards`). */
+  inwards: Vector3 | null;
 }
 
 /** The hooks, the wires and the gas of the grapple gear, worn by the player. */
@@ -280,6 +290,7 @@ export class GrappleGear {
       grips: found?.grips ?? false,
       ledge: found?.ledge ?? null,
       front: found?.front ?? 0,
+      inwards: found?.inwards ?? null,
     };
   }
 
@@ -304,7 +315,7 @@ export class GrappleGear {
       if (hook.wanted && hook.state === 'stowed') {
         hook.wanted = false;
         const aim = this.aim(eye, this.look, wearer.position);
-        hook.fire(reels, aim.point, aim.reaches && aim.grips, aim.ledge, aim.front);
+        hook.fire(reels, aim);
         this.onShot?.(hook);
       }
       if (hook.advance(seconds, reels)) this.onBite?.(hook);
@@ -366,6 +377,10 @@ export class GrappleGear {
         }
         velocity.x += inwards.x * (inward - along);
         velocity.z += inwards.z * (inward - along);
+        // Sliding sideways along the wall dies away while climbing.
+        const calm = 1 - Math.exp(-CLIMB_STEADYING * seconds);
+        velocity.x -= (velocity.x - inwards.x * inward) * calm;
+        velocity.z -= (velocity.z - inwards.z * inward) * calm;
       }
     }
     if (this.boosting && !grounded) velocity.addScaledVector(this.look, BOOST * seconds);

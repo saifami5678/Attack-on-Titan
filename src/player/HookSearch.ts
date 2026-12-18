@@ -45,13 +45,21 @@ export function createHookSearch(surroundings: () => HookSurroundings | null): H
     const solid = hit?.distance ?? reach;
     const tree = here.treeOnRay?.(origin, direction, solid) ?? null;
     const smooth = here.smoothOnRay?.(origin, direction, tree?.distance ?? solid) ?? null;
-    if (smooth) return { distance: smooth.distance, grips: false, ledge: null, front: 0 };
-    if (tree) return { distance: tree.distance, grips: true, ledge: null, front: 0 };
+    if (smooth) return { distance: smooth.distance, grips: false, ledge: null, front: 0, inwards: null };
+    if (tree) return { distance: tree.distance, grips: true, ledge: null, front: 0, inwards: null };
     if (!hit) return null;
     const ledge = ledgeBy(hit, physics, body);
-    const front = ledge === null ? 0 : frontBy(hit, ledge, direction, physics, body);
-    return { distance: hit.distance, grips: true, ledge, front };
+    const inwards = intoTheFace(hit);
+    const front = ledge === null ? 0 : frontBy(hit, ledge, inwards ?? direction, physics, body);
+    return { distance: hit.distance, grips: true, ledge, front, inwards };
   };
+}
+
+/** The level direction straight into a face that a hook bit; null on a top or an overhang. */
+function intoTheFace(hit: RayHit): Vector3 | null {
+  const across = Math.hypot(hit.normal.x, hit.normal.z);
+  if (hit.normal.y > 0.6 || hit.normal.y < -0.3 || across < 1e-3) return null;
+  return new Vector3(-hit.normal.x / across, 0, -hit.normal.z / across);
 }
 
 const notPeople = (thing: string): boolean => thing !== 'person';
@@ -80,10 +88,10 @@ function ledgeBy(hit: RayHit, physics: PhysicsManager, body?: RAPIER.Collider): 
 }
 
 /**
- * How far the thing that a hook bit juts out towards the wearer, measured back along the
- * hook's flight from the bite, anywhere from a little below the bite up to the top: 0 on a
- * plain wall, about half a metre under a parapet on brackets, and the distance to the edge
- * for a hook on a roof or the walkway itself.
+ * How far the thing that a hook bit juts out towards the wearer, measured straight out from
+ * the bite (along `direction`, level), anywhere from a little below the bite up to the top:
+ * 0 on a plain wall, about half a metre under a parapet on brackets, and the distance to the
+ * edge for a hook on a roof or the walkway itself.
  */
 function frontBy(hit: RayHit, ledge: number, direction: Vector3, physics: PhysicsManager, body?: RAPIER.Collider): number {
   const level = Math.hypot(direction.x, direction.z);

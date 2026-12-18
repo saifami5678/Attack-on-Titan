@@ -33,11 +33,20 @@ interface Yard {
  */
 function createYard(
   start: Vector3,
-  options: { inside?: boolean; smooth?: { x: number; z: number }; parapet?: 'plain' | 'on brackets' } = {},
+  options: { inside?: boolean; smooth?: { x: number; z: number }; parapet?: 'plain' | 'on brackets'; leaning?: boolean } = {},
 ): Yard {
   const physics = new PhysicsManager();
   physics.addStatic(RAPIER.ColliderDesc.cuboid(500, 5, 500).setTranslation(0, FLOOR - 5, 0), 'ground');
-  physics.addStatic(RAPIER.ColliderDesc.cuboid(80, 15, 2).setTranslation(0, FLOOR + 15, WALL.face - 2), 'great wall');
+  if (options.leaning) {
+    // Like the great wall, whose foot is 1.2 m further out than its top on each side.
+    const corners: number[] = [];
+    for (const x of [-80, 80]) corners.push(x, FLOOR, WALL.face + 1.2, x, WALL.top, WALL.face, x, FLOOR, WALL.face - 4, x, WALL.top, WALL.face - 4);
+    const hull = RAPIER.ColliderDesc.convexHull(new Float32Array(corners));
+    if (!hull) throw new Error('The leaning wall has no shape');
+    physics.addStatic(hull, 'great wall');
+  } else {
+    physics.addStatic(RAPIER.ColliderDesc.cuboid(80, 15, 2).setTranslation(0, FLOOR + 15, WALL.face - 2), 'great wall');
+  }
   physics.addStatic(RAPIER.ColliderDesc.cuboid(3, 20, 3).setTranslation(TOWER.x, FLOOR + 20, TOWER.z), 'house');
   // A parapet 1 m high and 0.4 m thick along the near edge of the wall's top...
   if (options.parapet === 'plain') {
@@ -229,6 +238,28 @@ describe('the grapple gear', () => {
     expect(position.y).toBeCloseTo(WALL.top, 0);
     expect(position.z).toBeLessThan(WALL.face - 0.4);
     expect(['returning', 'stowed']).toContain(yard.gear.hooks[0].state);
+  });
+
+  it('climbs a leaning wall from a hook fired at a slant, without rubbing along the stone', () => {
+    // Standing well off to one side, so that the hook flies at about 50 degrees to the face.
+    const yard = createYard(new Vector3(-12, FLOOR + 0.05, WALL.face + 11), { leaning: true });
+    run(yard, 0.3, LET_GO, new Vector3(0, 0, -1));
+    const look = lookAt(yard, 0, WALL.top - 1.5, WALL.face + 0.05);
+    const aim = yard.gear.aim(yard.eye(), look, yard.player.position);
+    expect(aim.ledge).toBeCloseTo(WALL.top, 1);
+    // Straight into the face, not along the slanting flight.
+    expect(aim.inwards?.z).toBeCloseTo(-1, 2);
+    let seconds = 0;
+    let onWalkway = Infinity;
+    run(yard, 9, { ...LEFT, reel: true }, look, STILL, () => {
+      seconds += STEP;
+      const { position, grounded } = yard.player;
+      if (grounded && position.z < WALL.face - 0.4 && Math.abs(position.y - WALL.top) < 0.2) onWalkway = Math.min(onWalkway, seconds);
+    });
+    expect(yard.player.grounded).toBe(true);
+    expect(yard.player.position.y).toBeCloseTo(WALL.top, 0);
+    expect(onWalkway).toBeLessThan(5);
+    console.log(`Up the leaning wall from a slant after ${onWalkway.toFixed(1)} s`);
   });
 
   it('finds the top 4 m above where the hook bit, and climbs up to it', () => {

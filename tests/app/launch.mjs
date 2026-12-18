@@ -43,7 +43,8 @@ export async function launchApp(options = {}) {
   page.on('pageerror', (error) => problems.push(`uncaught: ${error.message}`));
 
   const open = async () => {
-    await page.goto(`${address}?automation`);
+    // The first visit has every module prepared by the server, which takes a while on a busy PC.
+    await page.goto(`${address}?automation`, { timeout: 90_000 });
     await page.waitForFunction(
       () => window.titanWorld?.engine && !document.querySelector('#loading.is-open'),
       null,
