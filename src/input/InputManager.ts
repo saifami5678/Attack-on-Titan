@@ -10,7 +10,10 @@ export type HeldAction =
   | 'up'
   | 'down'
   | 'sprint'
-  | 'zoom';
+  | 'zoom'
+  /** The hooks of the grapple gear. */
+  | 'hookLeft'
+  | 'hookRight';
 
 export type TapAction =
   | 'jump'
@@ -26,21 +29,25 @@ export type TapAction =
   | 'changeView';
 
 // Codes describe positions on the keyboard, so WASD works on any keyboard layout.
-const HELD_KEYS: Readonly<Record<string, HeldAction>> = {
-  KeyW: 'forward',
-  ArrowUp: 'forward',
-  KeyS: 'back',
-  ArrowDown: 'back',
-  KeyA: 'left',
-  ArrowLeft: 'left',
-  KeyD: 'right',
-  ArrowRight: 'right',
-  KeyE: 'up',
-  KeyQ: 'down',
-  ShiftLeft: 'sprint',
-  ShiftRight: 'sprint',
-  KeyZ: 'zoom',
+// Q and E fly down and up while observing, and work the hooks while playing.
+const HELD_KEYS: Readonly<Record<string, readonly HeldAction[]>> = {
+  KeyW: ['forward'],
+  ArrowUp: ['forward'],
+  KeyS: ['back'],
+  ArrowDown: ['back'],
+  KeyA: ['left'],
+  ArrowLeft: ['left'],
+  KeyD: ['right'],
+  ArrowRight: ['right'],
+  KeyE: ['up', 'hookRight'],
+  KeyQ: ['down', 'hookLeft'],
+  ShiftLeft: ['sprint'],
+  ShiftRight: ['sprint'],
+  KeyZ: ['zoom'],
 };
+
+/** Mouse buttons that work the hooks while the mouse steers the view. */
+const HOOK_BUTTONS: Readonly<Partial<Record<HeldAction, number>>> = { hookLeft: 0, hookRight: 2 };
 
 const TAP_KEYS: Readonly<Record<string, TapAction>> = {
   Space: 'jump',
@@ -68,6 +75,10 @@ export interface LookChange {
 export class InputManager {
   private readonly heldKeys = new Set<string>();
   private readonly heldButtons = new Set<number>();
+  /** Buttons pressed while the mouse was captured, so the click that captures it fires no hook. */
+  private readonly capturedButtons = new Set<number>();
+  /** The right button zooms while observing; while playing it works the right hook. */
+  rightButtonZooms = true;
   private lookX = 0;
   private lookY = 0;
   private wheel = 0;
@@ -133,8 +144,10 @@ export class InputManager {
   }
 
   isHeld(action: HeldAction): boolean {
-    if (action === 'zoom' && this.heldButtons.has(2)) return true;
-    for (const code of this.heldKeys) if (HELD_KEYS[code] === action) return true;
+    if (action === 'zoom' && this.rightButtonZooms && this.heldButtons.has(2)) return true;
+    const button = HOOK_BUTTONS[action];
+    if (button !== undefined && this.capturedButtons.has(button)) return true;
+    for (const code of this.heldKeys) if (HELD_KEYS[code]?.includes(action)) return true;
     return false;
   }
 
@@ -166,6 +179,7 @@ export class InputManager {
   private releaseAll(): void {
     this.heldKeys.clear();
     this.heldButtons.clear();
+    this.capturedButtons.clear();
     this.dragging = false;
     this.lookX = 0;
     this.lookY = 0;
@@ -202,6 +216,7 @@ export class InputManager {
     this.heldButtons.add(event.button);
     if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
     if (this.captured) {
+      this.capturedButtons.add(event.button);
       if (event.button === 0) this.onTap('inspect');
       return;
     }
@@ -212,6 +227,7 @@ export class InputManager {
 
   private readonly handlePointerUp = (event: PointerEvent): void => {
     this.heldButtons.delete(event.button);
+    this.capturedButtons.delete(event.button);
     // Where the browser will not capture the mouse, a click without dragging still inspects.
     const clicked = this.dragging && event.button === 0 && this.dragPixels < CLICK_PIXELS;
     this.dragging = false;

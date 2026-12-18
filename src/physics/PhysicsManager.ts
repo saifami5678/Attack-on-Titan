@@ -181,14 +181,17 @@ export class PhysicsManager {
     this.world.step();
   }
 
+  /** @param accepts leaves out the kinds of things for which it returns false */
   castRay(
     origin: Vector3,
     direction: Vector3,
     maxDistance: number,
     ignore?: RAPIER.Collider,
+    accepts?: (thing: SolidThing) => boolean,
   ): RayHit | null {
     const ray = new RAPIER.Ray(origin, direction);
-    const hit = this.world.castRayAndGetNormal(ray, maxDistance, true, undefined, SOLID_SEARCH, ignore);
+    const filter = accepts && ((collider: RAPIER.Collider) => accepts(this.things.get(collider.handle) ?? 'ground'));
+    const hit = this.world.castRayAndGetNormal(ray, maxDistance, true, undefined, SOLID_SEARCH, ignore, undefined, filter);
     if (!hit) return null;
     return {
       point: origin.clone().addScaledVector(direction, hit.timeOfImpact),

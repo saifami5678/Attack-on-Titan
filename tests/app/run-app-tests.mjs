@@ -610,15 +610,39 @@ await check('a townsperson can be inspected, and the others walk on', async () =
 });
 
 console.log('\nTitans');
-/** The Titan nearest to the observer that is fully there, and where it is. */
+/**
+ * The Titan nearest to the observer that is fully there and stands in the open, where no tree
+ * hides it from in front and the ground before it is open to it; else simply the nearest.
+ * Titans walk on real seconds, so where they are differs from one run to the next.
+ */
 const nearestTitan = () =>
   page.evaluate(() => {
     const { engine } = window.titanWorld;
-    const { eye } = engine;
+    const { eye, world } = engine;
+    const { land } = world.titans;
+    const Vector = eye.constructor;
     const away = (t) => Math.hypot(t.x - eye.x, t.z - eye.z);
-    const active = engine.world.titans.titans.filter((t) => t.active && t.shown > 0.99);
-    const [titan] = active.sort((a, b) => away(a) - away(b));
-    return titan && { id: titan.id, x: titan.x, y: titan.y, z: titan.z, height: titan.height, yaw: titan.yaw, count: active.length };
+    const active = world.titans.titans.filter((t) => t.active && t.shown > 0.99).sort((a, b) => away(a) - away(b));
+    const unhidden = (from, to) => {
+      const direction = new Vector(to.x - from.x, to.y - from.y, to.z - from.z);
+      const length = direction.length();
+      return world.treeOnRay(new Vector(from.x, from.y, from.z), direction.normalize(), length) === null;
+    };
+    // The places that the checks below look from and stand at.
+    const inTheOpen = (t) => {
+      const ahead = (metres, side) => {
+        const x = t.x - Math.sin(t.yaw) * metres + side;
+        const z = t.z - Math.cos(t.yaw) * metres;
+        return { x, y: world.heightAt(x, z) + 1.6, z };
+      };
+      const chest = { x: t.x, y: t.y + 0.55 * t.height, z: t.z };
+      const view = ahead(2.2 * t.height + 8, 0);
+      view.y = Math.max(view.y, t.y + 0.6 * t.height);
+      const spot = ahead(16, 3);
+      return land.canopyAt(t.x, t.z) < 0.15 && land.canopyAt(spot.x, spot.z) < 0.15 && land.isOpen(spot.x, spot.z) && unhidden(view, chest) && unhidden(spot, chest);
+    };
+    const titan = active.find(inTheOpen) ?? active[0];
+    return titan && { id: titan.id, x: titan.x, y: titan.y, z: titan.z, height: titan.height, yaw: titan.yaw, count: active.length, open: inTheOpen(titan) };
   });
 
 await check('Titans roam outside the walls, and one can be seen and inspected', async () => {
@@ -638,7 +662,7 @@ await check('Titans roam outside the walls, and one can be seen and inspected', 
   await page.evaluate(() => window.titanWorld.engine.inspect());
   await wait(400);
   const text = (await page.locator('.inspection').innerText()).replace(/\s+/g, ' ');
-  expect(/Titan/.test(text), `the panel says: ${text}`);
+  expect(/Titan/.test(text), `the panel says: ${text}${titan.open ? '' : ' (no Titan stood in the open)'}`);
   const outside = await page.evaluate(() => {
     const { titans } = window.titanWorld.engine.world;
     return titans.titans.filter((t) => t.active).every((t) => !titans.land.wall.isInside(t.x, t.z));
@@ -667,7 +691,9 @@ await check('a Titan catches a player who stands still; they wake up safe inside
   await wait(300);
   expect((await app.status()).mode === 'play', 'the player was not placed in front of the Titan');
   const started = Date.now();
-  await page.waitForFunction(() => window.titanWorld.engine.status.caught, null, { timeout: 60_000 });
+  await page.waitForFunction(() => window.titanWorld.engine.status.caught, null, { timeout: 60_000 }).catch(() => {
+    throw new Error(`not caught within 60 s${titan.open ? '' : '; no Titan stood in the open'}`);
+  });
   const caughtAfter = (Date.now() - started) / 1000;
   await wait(1250);
   const dark = await landBrightness('caught');
@@ -691,6 +717,101 @@ await check('a Titan catches a player who stands still; they wake up safe inside
   expect(/inside the walls/.test(awake.notice), `the notice says: ${awake.notice}`);
   expect(light > dark + 20, `the picture did not come back (${light.toFixed(0)})`);
   return `caught after ${caughtAfter.toFixed(0)} s; brightness ${dark.toFixed(0)} while dark, ${light.toFixed(0)} after waking`;
+});
+
+console.log('\nGrapple gear');
+/** Points the view at a place in the world. */
+const lookAt = (target) =>
+  page.evaluate((t) => {
+    const { engine } = window.titanWorld;
+    const [x, y, z] = [t.x - engine.eye.x, t.y - engine.eye.y, t.z - engine.eye.z];
+    engine.rig.yaw = Math.atan2(-x, -z);
+    engine.rig.pitch = Math.atan2(y, Math.hypot(x, z));
+  }, target);
+
+await check('a hook holds on the great wall and pulls the player up onto its walkway', async () => {
+  // A plain stretch of the wall, without a gate or stairs, and open ground in front of it.
+  const place = await page.evaluate(() => {
+    const { engine } = window.titanWorld;
+    const { world, physics } = engine;
+    const Vector = engine.eye.constructor;
+    const { wall: town, plaza: middle } = world.plan.townPlan;
+    const busy = new Set([...town.gates.map((gate) => gate.section), ...town.stairSections]);
+    for (let i = 0; i < town.corners.length; i += 1) {
+      if (busy.has(i)) continue;
+      const [a, b] = [town.corners[i], town.corners[(i + 1) % town.corners.length]];
+      const wall = { x: (a.x + b.x) / 2, z: (a.z + b.z) / 2 };
+      const top = physics.castRay(new Vector(wall.x, 400, wall.z), new Vector(0, -1, 0), 400);
+      if (!top || top.thing !== 'great wall') continue;
+      const inward = new Vector(middle.x - wall.x, 0, middle.z - wall.z).normalize();
+      for (const distance of [14, 18, 22, 11, 26]) {
+        const x = wall.x + inward.x * distance;
+        const z = wall.z + inward.z * distance;
+        const y = world.heightAt(x, z);
+        const below = physics.castRay(new Vector(x, y + 40, z), new Vector(0, -1, 0), 45);
+        if (!below || below.thing !== 'ground' || below.point.y > y + 0.3) continue;
+        // Nothing in the way from there to the wall's face, low or high.
+        const toward = inward.clone().negate();
+        const low = physics.castRay(new Vector(x, y + 1.6, z), toward, distance + 5);
+        const high = physics.castRay(new Vector(x, top.point.y - 1.5, z), toward, distance + 5);
+        if (low?.thing !== 'great wall' || high?.thing !== 'great wall') continue;
+        return { spot: { x, y, z }, walkway: top.point.y, face: high.point };
+      }
+    }
+    return null;
+  });
+  expect(place !== null, 'no plain stretch of the wall with open ground before it');
+  const { spot, walkway, face } = place;
+  // Coming from Play mode, the view first glides out of the body; B waits until it is done.
+  await fly({ x: spot.x + 2, y: spot.y + 6, z: spot.z + 2 }, spot);
+  await wait(1500);
+  await page.evaluate(() => window.titanWorld.engine.becomePlayer());
+  await wait(1800);
+  // Turning the view swings the camera round behind the player, which moves the eye: aim again.
+  for (let attempt = 0; attempt < 4; attempt += 1) {
+    await lookAt(face);
+    await wait(500);
+    if ((await app.status()).gear.aim === 'holds') break;
+  }
+  const before = await app.status();
+  expect(before.mode === 'play', `mode is ${before.mode}`);
+  expect(flatDistance(before.body, spot) < 4, `the player landed ${flatDistance(before.body, spot).toFixed(0)} m from the spot`);
+  expect(before.gear.aim === 'holds', `the mark says a hook ${before.gear.aim}`);
+  await page.keyboard.down('KeyQ');
+  await page.keyboard.down('Space');
+  let held = false;
+  let highest = -Infinity;
+  const started = Date.now();
+  while (Date.now() - started < 7000) {
+    await wait(250);
+    const { gear, body } = await app.status();
+    held ||= gear.left === 'holding';
+    highest = Math.max(highest, body.y);
+    if (Date.now() - started > 900 && Date.now() - started < 1200) await page.screenshot({ path: join(OUTPUT, 'gear-climbing.png') });
+  }
+  await page.keyboard.up('Space');
+  await page.keyboard.up('KeyQ');
+  await wait(600);
+  const after = await app.status();
+  await page.screenshot({ path: join(OUTPUT, 'gear-on-the-wall.png') });
+  expect(held, 'the hook never held');
+  expect(after.grounded, 'the player is not standing');
+  expect(Math.abs(after.body.y - walkway) < 1.5, `the feet are at ${after.body.y.toFixed(1)} m (at most ${highest.toFixed(1)} m), the walkway at ${walkway.toFixed(1)} m`);
+  expect(after.gear.gas < 1, 'no gas was used to reel in');
+  return `up ${(walkway - spot.y).toFixed(0)} m onto the walkway; gas left ${(after.gear.gas * 100).toFixed(0)}%`;
+});
+
+await check('the gear is heard, and the mark shows when a hook would not reach', async () => {
+  const { hookShots, hookBites } = await sound();
+  expect(hookShots >= 1, 'no hook was heard leaving its reel');
+  expect(hookBites >= 1, 'no hook was heard biting');
+  await page.evaluate(() => {
+    window.titanWorld.engine.rig.pitch = 1.2;
+  });
+  await wait(500);
+  const { gear } = await app.status();
+  expect(gear.aim === 'out of reach', `aiming at the sky, the mark says a hook ${gear.aim}`);
+  return `${hookShots} hooks fired, ${hookBites} arrived`;
 });
 
 console.log('\nInterface');

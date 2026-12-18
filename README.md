@@ -59,6 +59,19 @@ faster on small computers.
   market square. In Observe mode a click on a Titan says how tall it is and what it is
   doing.
 
+- **Grapple gear:** the player wears a belt with a steel reel on each hip and a brass
+  bottle of gas on the back (an original design, without blades). Each reel fires a hook on
+  a 75-metre wire towards the middle of the view: hold the left mouse button (or Q) for the
+  left hook and the right mouse button (or E) for the right one, and let go to release it.
+  A hook holds on walls, roofs, trees, rocks and the ground; it passes people by and slips
+  off a Titan's smooth skin. The reel winds in at 15 metres per second and pulls you
+  towards the hook, so you swing around it and keep your speed after letting go. **Space**
+  winds in faster (27 m/s) and **Shift** gives a push of gas in the air; both use gas.
+  When a hook bites a wall or a roof up to about four metres below its top, you climb
+  over the edge onto it. The mark in the middle of the view turns blue where a hook would hold and orange
+  where it would slip off. The gauge at the top left shows the gas, which refills on
+  the ground: in four seconds inside the walls, slowly outside them.
+
 ## Start it
 
 1. Install **Node.js** (the program that runs the project) if you have not already:
@@ -100,9 +113,12 @@ play sound before that. The first piece of music begins after about half a minut
 | Mouse wheel | Camera distance (Play), flight speed (Observe) |
 | B | Become the person where you point (Observe) |
 | V | Leave the body and fly, or go back to it |
-| Q / E | Go down / up (Observe) |
+| Q / E | Go down / up (Observe); the hooks (Play) |
 | Left click | Inspect what you point at (Observe) |
-| Right click or Z | Zoom |
+| Left / right mouse button, or Q / E | Fire and hold the left / right hook of the grapple gear (Play) |
+| Space (holding a hook) | Wind the wires in fast, using gas |
+| Shift (in the air with the gear) | A push of gas towards where you look |
+| Right click (Observe) or Z | Zoom |
 | P | Pause or resume |
 | [ and ] | Slower / faster time |
 | M | Main menu |
@@ -152,6 +168,8 @@ All settings are in the main menu and are remembered after you close the browser
   of light woods instead of pushing them aside. The town gates are open archways with no
   doors; Titans simply never go near them. Titans have no story yet; that comes in
   Phase 4.
+- The wires of the grapple gear pass through anything between you and the hook, and a
+  hook cannot hold on a Titan, so there is no fighting. Landing from high up does no harm.
 
 ## If something goes wrong
 
@@ -196,5 +214,5 @@ domain (CC0, or works of the US National Park Service):
   [water](public/assets/audio/water/SOURCES.md) and
   [music](public/assets/audio/music/SOURCES.md).
 
-The landscape, town, wall, bridge, trees, all movement, the wind and the Titans' footsteps
-are made by this project's own code. The project contains no material from any film, series or game.
+The landscape, town, wall, bridge, trees, all movement, the wind, the Titans' footsteps, the
+grapple gear and its sounds are made by this project's own code. The project contains no material from any film, series or game.

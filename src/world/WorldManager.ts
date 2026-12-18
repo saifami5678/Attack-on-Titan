@@ -176,6 +176,11 @@ export class WorldManager implements SimulationSystem {
   }
 
   /** Titans drawn in the last picture. */
+  /** True inside the great wall, where the gear's gas bottle is filled quickly. */
+  isInsideWalls(x: number, z: number): boolean {
+    return this.titanSystem?.land.wall.isInside(x, z) ?? false;
+  }
+
   get titansDrawn(): number {
     return this.titanDrawing?.count ?? 0;
   }

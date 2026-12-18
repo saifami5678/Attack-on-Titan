@@ -161,6 +161,30 @@ export class HumanModel {
     mesh.onAfterShadow = () => geometry.setDrawRange(seen.start, seen.count);
   }
 
+  /** Hangs something on a bone, so that it moves with it. */
+  attach(boneName: string, object: Object3D): void {
+    this.bones[this.skeleton.number(boneName)].add(object);
+  }
+
+  /**
+   * How far the body reaches at one height while it rests, in its own directions. Arms are
+   * left out: at rest they hang well away from the body.
+   */
+  outlineAt(height: number): { left: number; right: number; front: number; back: number } {
+    const positions = this.body.geometry.getAttribute('position');
+    const outline = { left: 0, right: 0, front: 0, back: 0 };
+    for (let i = 0; i < positions.count; i += 1) {
+      const x = positions.getX(i);
+      if (Math.abs(positions.getY(i) - height) > 0.02 || Math.abs(x) > 0.25) continue;
+      const z = positions.getZ(i);
+      outline.left = Math.max(outline.left, x);
+      outline.right = Math.min(outline.right, x);
+      outline.front = Math.max(outline.front, z);
+      outline.back = Math.min(outline.back, z);
+    }
+    return outline;
+  }
+
   /** Hides the head from the viewer who looks out of it. */
   set showsHead(visible: boolean) {
     this.head.material = visible ? this.material : this.unseen;

@@ -6,12 +6,15 @@ import { PeopleBodies } from '../physics/PeopleBodies';
 import { TreeTrunks } from '../physics/TreeTrunks';
 import type { Medium } from '../people/HumanMotion';
 import { Embodiment, type Look } from '../player/Embodiment';
+import { GrappleGear, LET_GO, type GearControls, type HookState } from '../player/GrappleGear';
+import { createHookSearch, type HookSurroundings } from '../player/HookSearch';
 import { findLandingSpot } from '../player/LandingSpot';
 import { ObserverController } from '../player/ObserverController';
 import { PlayerController, type MoveIntent } from '../player/PlayerController';
 import { ViewGlide } from '../player/ViewGlide';
 import { AdaptiveResolution } from '../rendering/AdaptiveResolution';
 import { CameraRig } from '../rendering/Camera';
+import { GearDrawing } from '../rendering/GearDrawing';
 import { QUALITY_PRESETS, type QualityPreset } from '../rendering/QualityPresets';
 import { Renderer, type RenderStatistics } from '../rendering/Renderer';
 import type { WorldStore } from '../storage/WorldStore';
@@ -85,6 +88,15 @@ export interface EngineStatus {
   titans: { present: number; following: number; nearest: number; drawn: number };
   /** True from the moment a Titan catches the player until they are awake again. */
   caught: boolean;
+  /** The grapple gear: gas 0 to 1, each hook, and what a hook fired now would do. */
+  gear: {
+    gas: number;
+    left: HookState;
+    right: HookState;
+    aim: 'holds' | 'slips' | 'out of reach';
+    aimDistance: number;
+    flying: boolean;
+  };
 }
 
 /** Simulated start: a late-spring morning. */
@@ -106,6 +118,10 @@ const ABOVE_WATER = 0.35;
  * moved inside the walls at `move`, and the picture comes back from `wake` to `light`.
  */
 const CATCH = { dark: 1.2, move: 1.4, wake: 2.2, light: 4.2 };
+/** Seconds between checks of what a hook fired now would meet, for the mark in the middle of the view. */
+const AIM_SECONDS = 0.1;
+/** Degrees that the view widens at the highest speeds of the gear, so that speed is felt. */
+const FLIGHT_WIDENING = 9;
 
 /** Lets the browser show what has changed before something slow begins. */
 const nextPicture = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 30));
@@ -131,6 +147,13 @@ export class Engine {
   /** Townspeople near the player, made solid. */
   private people: PeopleBodies | null = null;
   private player: PlayerController | null = null;
+  /** The player's grapple gear, and its wires as drawn. */
+  private gear: GrappleGear | null = null;
+  private readonly wires = new GearDrawing();
+  private readonly reels = [new Vector3(), new Vector3()];
+  private sinceAim = AIM_SECONDS;
+  private aimed: { aim: EngineStatus['gear']['aim']; distance: number } = { aim: 'out of reach', distance: 0 };
+  private widening = 0;
 
   private currentMode: AppMode = 'menu';
   private hasSession = false;
@@ -189,6 +212,7 @@ export class Engine {
     });
     this.applyRenderSize();
     this.pacePictures();
+    this.world.scene.add(this.wires.group);
 
     configuration.onChange((next, changed) => this.applySettings(next, changed));
     window.addEventListener('resize', () => {
@@ -244,6 +268,13 @@ export class Engine {
 
       const start = this.world.findStartingPlace();
       this.player = new PlayerController(this.physics, start.position);
+      this.gear = new GrappleGear(
+        createHookSearch(() => this.hookSurroundings),
+        (x, z) => this.world.isInsideWalls(x, z),
+      );
+      this.gear.onShot = ({ head }) => this.sound.hookShot(head.x, head.y, head.z);
+      this.gear.onBite = ({ target, grips }) =>
+        this.sound.hookBite(target.x, target.y, target.z, grips, target.distanceTo(this.eye));
       const { population } = this.world;
       if (population) {
         population.player = this.player.position;
@@ -311,6 +342,8 @@ export class Engine {
     }
     if (mode !== 'menu') this.hasSession = true;
     this.currentMode = mode;
+    // While playing, the right mouse button works the right hook; Z still zooms.
+    this.input.rightButtonZooms = mode !== 'play';
     this.pacePictures();
     this.input.setEnabled(mode !== 'menu');
     this.events.emit('inspected', null);
@@ -350,6 +383,7 @@ export class Engine {
     this.trunks?.update(spot.x, spot.z);
     physics.step(1 / 60);
     player.teleport(physics.findRoom(spot, player.bodyCollider));
+    this.gear?.stow();
     this.body.moved(this.rig.yaw);
     this.setMode('play');
   }
@@ -503,6 +537,18 @@ export class Engine {
     }
   }
 
+  /** What the hooks of the gear can meet. */
+  private get hookSurroundings(): HookSurroundings | null {
+    const { physics, player, world } = this;
+    if (!physics) return null;
+    return {
+      physics,
+      body: player?.bodyCollider,
+      treeOnRay: (origin, direction, reach) => world.treeOnRay(origin, direction, reach),
+      smoothOnRay: (origin, direction, reach) => world.titans?.firstOnRay(origin, direction, reach) ?? null,
+    };
+  }
+
   /** The world holds still behind the menu once you have started exploring. */
   private get frozen(): boolean {
     return this.currentMode === 'menu' && this.hasSession;
@@ -519,6 +565,16 @@ export class Engine {
     this.advanceCatch(seconds);
     const started = performance.now();
     const { settings } = this.configuration;
+    const playing = this.currentMode === 'play' && this.caughtSeconds < 0;
+    const controls: GearControls = playing
+      ? {
+          left: this.input.isHeld('hookLeft'),
+          right: this.input.isHeld('hookRight'),
+          reel: this.input.isJumpHeld(),
+          boost: this.input.isHeld('sprint'),
+        }
+      : LET_GO;
+    this.gear?.step(seconds, controls, this.eye, this.rig.forward, this.player);
     // Left alone, the body stays behind and keeps standing or floating by itself.
     const intent: MoveIntent =
       this.currentMode === 'play' && this.caughtSeconds < 0
@@ -533,7 +589,7 @@ export class Engine {
     const water = this.world.waterLevelAt(before.x, before.z);
     const { population } = this.world;
     if (population) this.people?.update(population.people, before.x, before.z);
-    this.player.step(seconds, intent, this.rig.yaw, settings, water);
+    this.player.step(seconds, intent, this.rig.yaw, settings, water, this.gear);
     this.physics.step(seconds);
     const { x, z } = this.player.position;
     this.trunks?.update(x, z);
@@ -554,6 +610,7 @@ export class Engine {
       this.applyRenderSize();
     }
     this.updateViewer(seconds, blend);
+    this.followGear(seconds);
     const { population, titans } = this.world;
     if (population) Object.assign(population.viewer, { x: this.eye.x, y: this.eye.y, z: this.eye.z });
     if (titans) Object.assign(titans.viewer, { x: this.eye.x, y: this.eye.y, z: this.eye.z });
@@ -612,7 +669,10 @@ export class Engine {
       this.input.isHeld('zoom'),
       settings.fieldOfView,
     );
-    this.rig.setFieldOfView(fieldOfView);
+    // At the gear's highest speeds the view widens a little, as speed feels.
+    const flight = this.currentMode === 'play' && this.player?.flying ? smoothstep(14, 40, this.player.motion.length()) : 0;
+    this.widening += (flight * FLIGHT_WIDENING - this.widening) * (1 - Math.exp(-2.5 * seconds));
+    this.rig.setFieldOfView(fieldOfView + this.widening);
     // Zoomed in, the same hand movement turns the view less, keeping aim steady.
     const look = this.input.takeLook(
       settings.mouseSensitivity * (fieldOfView / settings.fieldOfView),
@@ -664,6 +724,21 @@ export class Engine {
     this.rig.apply(this.eye);
   }
 
+  /** Draws the wires, plays the gear's sounds and checks what the middle of the view points at. */
+  private followGear(seconds: number): void {
+    const { gear, player } = this;
+    if (!gear || !player) return;
+    const reels = [0, 1].map((side) => this.body.reelPosition(side as 0 | 1, this.reels[side]));
+    this.wires.update(gear.hooks, reels);
+    const playing = this.currentMode === 'play';
+    this.sound.flight(gear.hiss, playing ? player.motion.length() : 0);
+    this.sinceAim += seconds;
+    if (!playing || this.sinceAim < AIM_SECONDS) return;
+    this.sinceAim = 0;
+    const aim = gear.aim(this.eye, this.rig.forward, player.position);
+    this.aimed = { aim: !aim.reaches ? 'out of reach' : aim.grips ? 'holds' : 'slips', distance: aim.distance };
+  }
+
   /** Behind the main menu: the person one is about to become, and the land behind them. */
   private showMenuView(seconds: number, between: number): void {
     this.menuSeconds += seconds;
@@ -683,6 +758,7 @@ export class Engine {
   private caught(): void {
     if (this.caughtSeconds >= 0 || this.currentMode !== 'play') return;
     this.caughtSeconds = 0;
+    this.gear?.releaseAll();
   }
 
   /** How dark the picture is while the player is caught: 0 normal, 1 black. */
@@ -707,6 +783,8 @@ export class Engine {
     if (!player || !physics || !place) return;
     this.trunks?.update(place.position.x, place.position.z);
     player.teleport(physics.findRoom(place.position, player.bodyCollider));
+    this.gear?.stow();
+    this.gear?.refill();
     this.rig.yaw = place.yaw;
     this.rig.pitch = 0;
     this.body.moved(place.yaw);
@@ -768,6 +846,14 @@ export class Engine {
         drawn: this.world.titansDrawn,
       },
       caught: this.caughtSeconds >= 0,
+      gear: {
+        gas: this.gear?.gas ?? 0,
+        left: this.gear?.hooks[0].state ?? 'stowed',
+        right: this.gear?.hooks[1].state ?? 'stowed',
+        aim: this.aimed.aim,
+        aimDistance: this.aimed.distance,
+        flying: this.player?.flying ?? false,
+      },
     };
   }
 

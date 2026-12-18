@@ -35,10 +35,11 @@ import {
   type SoundPoint,
   type StepSound,
 } from './SoundMath';
+import { hookBiteSamples, hookShotSamples } from './GearSounds';
 import { titanStepSamples } from './TitanSteps';
 import { LoopVoice, playOnce, type LoopOptions } from './Voices';
 import { planWaterSounds, type WaterSoundMap } from './WaterSounds';
-import { Wind } from './Wind';
+import { Wind, createNoise } from './Wind';
 
 /** What the sounds need to know about the world. */
 export interface SoundWorld {
@@ -80,6 +81,9 @@ export interface SoundStatus {
   splashes: number;
   birdCalls: number;
   titanSteps: number;
+  /** Hooks of the grapple gear fired, and hooks that arrived. */
+  hookShots: number;
+  hookBites: number;
   music: { state: MusicState; piece: string | null; silenceLeft: number; problems: readonly string[] };
 }
 
@@ -113,6 +117,11 @@ export class SoundSystem {
   private splashSounds: AudioBuffer[] = [];
   /** Footfalls of Titans, made in code. */
   private titanThuds: AudioBuffer[] = [];
+  private hookShots: AudioBuffer[] = [];
+  private hookBites: AudioBuffer[] = [];
+  /** Gas streaming from the gear, and air rushing past the ears at speed. */
+  private gas: LoopVoice | null = null;
+  private rush: LoopVoice | null = null;
   private dayBirds: AudioBuffer[] = [];
   private nightBirds: { owl?: AudioBuffer; poorwill?: AudioBuffer } = {};
   private expected = 0;
@@ -132,6 +141,8 @@ export class SoundSystem {
   private splashCount = 0;
   private birdCount = 0;
   private titanStepCount = 0;
+  private hookShotCount = 0;
+  private hookBiteCount = 0;
   private lastStep: SoundStatus['lastStep'] = null;
 
   constructor(
@@ -175,12 +186,18 @@ export class SoundSystem {
 
     this.library = new SoundLibrary(context);
     this.wind = new Wind(context, this.worldBus);
-    this.titanThuds = [0, 1, 2].map((variant) => {
-      const samples = titanStepSamples(context.sampleRate, variant);
+    const bufferOf = (samples: Float32Array<ArrayBuffer>): AudioBuffer => {
       const buffer = context.createBuffer(1, samples.length, context.sampleRate);
       buffer.copyToChannel(samples, 0);
       return buffer;
-    });
+    };
+    this.titanThuds = [0, 1, 2].map((variant) => bufferOf(titanStepSamples(context.sampleRate, variant)));
+    this.hookShots = [0, 1].map((variant) => bufferOf(hookShotSamples(context.sampleRate, variant)));
+    this.hookBites = [true, false].map((grips) => bufferOf(hookBiteSamples(context.sampleRate, grips)));
+    const hissBand = new BiquadFilterNode(context, { type: 'bandpass', frequency: 2600, Q: 0.7 });
+    hissBand.connect(this.worldBus);
+    this.gas = new LoopVoice(context, hissBand, createNoise(context, 'gear/gas', false));
+    this.rush = new LoopVoice(context, this.worldBus, createNoise(context, 'gear/rush', true), { filtered: true });
     this.music = new MusicPlayer(context, this.musicBus);
     this.applyVolumes(this.configuration.settings);
     this.loadEverything();
@@ -405,6 +422,47 @@ export class SoundSystem {
     this.titanStepCount += 1;
   }
 
+  /** A hook of the grapple gear leaves its reel at the wearer's hips. */
+  hookShot(x: number, y: number, z: number): void {
+    const { context, worldBus, random, hookShots } = this;
+    if (!context || !worldBus || hookShots.length === 0) return;
+    const index = pickOther(hookShots.length, this.lastPick.get('hook') ?? -1, random.next());
+    this.lastPick.set('hook', index);
+    playOnce(context, worldBus, { buffer: hookShots[index], level: 0.5, rate: random.range(0.95, 1.05), x, y, z, near: 2 });
+    this.hookShotCount += 1;
+  }
+
+  /** A hook arrives where it was aimed: it bites in, or it slips off and comes back. */
+  hookBite(x: number, y: number, z: number, grips: boolean, distance: number): void {
+    const { context, worldBus, random, hookBites } = this;
+    if (!context || !worldBus || hookBites.length < 2) return;
+    playOnce(context, worldBus, {
+      buffer: hookBites[grips ? 0 : 1],
+      level: 0.7,
+      rate: random.range(0.92, 1.08),
+      x,
+      y,
+      z,
+      near: 4,
+      cutoff: airCutoff(distance),
+    });
+    this.hookBiteCount += 1;
+  }
+
+  /**
+   * The continuous sounds of flying with the gear. Call once per frame.
+   * @param hiss how strongly gas streams out, 0 to about 2
+   * @param speed how fast the wearer moves, in metres per second; 0 while not playing
+   */
+  flight(hiss: number, speed: number): void {
+    const { gas, rush } = this;
+    if (!gas || !rush) return;
+    gas.setLevel(Math.min(1.6, hiss) * 0.45, 0.05);
+    const wind = smoothstep(7, 40, speed);
+    rush.setLevel(wind * 0.9, 0.25);
+    rush.muffle(250 + 1600 * wind);
+  }
+
   /** Water splashes: a swimming stroke, a step in the shallows or a jump into the lake. */
   splash(x: number, y: number, z: number, strength: number): void {
     const { context, worldBus, random, splashSounds } = this;
@@ -443,6 +501,8 @@ export class SoundSystem {
 
   get status(): SoundStatus {
     const levels: Record<string, number> = { ...(this.wind?.levels ?? {}) };
+    if (this.gas) levels.gas = this.gas.level;
+    if (this.rush) levels.rush = this.rush.level;
     for (const [name, voice] of Object.entries(this.loops)) levels[name] = voice.level;
     const state: SoundState = this.unavailable
       ? 'not available'
@@ -462,6 +522,8 @@ export class SoundSystem {
       splashes: this.splashCount,
       birdCalls: this.birdCount,
       titanSteps: this.titanStepCount,
+      hookShots: this.hookShotCount,
+      hookBites: this.hookBiteCount,
       music: this.music?.status ?? { state: 'resting', piece: null, silenceLeft: 0, problems: [] },
     };
   }

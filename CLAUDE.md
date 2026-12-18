@@ -31,6 +31,8 @@ The owner set the order of Phases 2 to 4; the rest follows the original plan and
    and when running; better terrain; sounds (wind, birds, water, footsteps) and separate calm
    music; townspeople with a daily life; Titans; then speed work. The first five are done,
    together with a first round of speed work (ready-made materials, kept world, frame limit).
+   Part 6 (owner's request, 2026-12-18): a grapple gear for moving around, like the gear in
+   AoT but an original design with no blades and no fighting (done), then the speed work.
    Owner's choices: a caught player fades out and wakes up safe inside the walls, with no gore;
    Titans are original, smooth like mannequins and unclothed; music and sounds are CC0
    recordings.
@@ -65,7 +67,7 @@ Adding `?automation` to the address exposes `window.titanWorld` for tests.
 | `src/people/town` | Townspeople: who lives where and what they do each hour (`Residents.ts`), the street network (`StreetMap.ts`), things to walk round (`Obstacles.ts`), everybody's movement (`Population.ts`) |
 | `src/titans` | Titans: where they can walk and how they find a way (`TitanLand.ts`), the wall and gates they keep out of (`WallShape.ts`), their behaviour (`TitanSystem.ts`); drawn by `src/rendering/TitanDrawing.ts` |
 | `src/physics` | Rapier wrapper; tree trunks become solid only near the player |
-| `src/player` | The walking body, the drawn person, the follow camera, becoming the player, the flying observer |
+| `src/player` | The walking body, the drawn person, the follow camera, becoming the player, the flying observer; the grapple gear (`GrappleGear.ts` hooks, wires and gas, `HookSearch.ts` what a hook meets, `GearModel.ts` the belt, reels and bottle); its wires are drawn by `src/rendering/GearDrawing.ts` |
 | `src/audio` | Everything heard: wind made in code, animals, water, footsteps, music (`SoundSystem.ts` connects them) |
 | `src/input`, `src/ui`, `src/storage` | Keys and mouse, menus and panels, saved settings, the kept world (`WorldStore.ts`) and downloads kept in the browser (`Downloads.ts`) |
 | `src/workers` | Background threads; messages are typed in `protocol.ts` |
@@ -155,6 +157,21 @@ Adding `?automation` to the address exposes `window.titanWorld` for tests.
   fade-out, the move to `WorldManager.findSafePlace` and `forget()`. Titans are drawn with
   the townspeople's baked-pose shader code (`POSE_FUNCTIONS` in `CrowdMaterial.ts`), with
   their own pose texture. Unit tests for all of this are in `tests/unit/townspeople.test.ts`.
+- **Grapple gear** (`src/player/GrappleGear.ts`). Each reel winds its wire in at most
+  `WIND_SPEED` (15 m/s, 27 with gas) and pulls with up to 30 m/s² until the wearer comes that
+  fast; it never holds anybody back, so swings and falls keep their speed. A holding wire
+  only gets shorter (`propel` removes outward velocity). While the gear carries the body,
+  `PlayerController` is `flying`: it keeps its momentum (air drag, a little steering, top
+  speed 42 m/s) instead of easing to a walk, and blocked movement takes that part of the
+  velocity away. A hook that bites a wall's face looks for a top up to 4.5 m above it
+  (`HookSearch.ts`, `ledge`), and measures how far anything below that top juts out
+  (`front`), such as the great wall's parapets on brackets. Near the hook the wearer climbs
+  over the edge, keeping out past what juts out until above the top, also past parapets,
+  and the hook lets go on top. Gas is used only to wind fast and to push in the air, and the
+  push works only once the gear has lifted the body, so an ordinary jump with Shift held
+  stays a jump. `Engine` reads the controls each fixed step (left/right mouse button or Q/E,
+  Space, Shift; the right button zooms only in Observe mode), and `HUD` shows the gas and
+  whether a hook would hold where the view points. Tests are in `tests/unit/gear.test.ts`.
 - **Ready-made materials.** Ground and building photos are packed beforehand
   (`tools/pack-materials.mjs`) into BC7, which the graphics chip reads directly, with all
   smaller copies made. `MaterialLibrary` downloads `base.bin` always and `sharp.bin` only for

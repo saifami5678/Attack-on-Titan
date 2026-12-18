@@ -36,6 +36,18 @@ export class HUD {
   private readonly notice = element('p', 'notice');
   private readonly inspection = element('section', 'inspection panel');
   private readonly crosshair = element('div', 'crosshair');
+  /** Gas left in the grapple gear, and a light for each hook. */
+  private readonly gasFill = element('div', 'gas-fill');
+  private readonly gasValue = element('span', 'gas-value');
+  private readonly hookLights = [element('span', 'hook-light', 'L'), element('span', 'hook-light', 'R')];
+  private readonly gauge = element(
+    'div',
+    'gear-gauge panel',
+    element('span', 'gas-label', 'Gas'),
+    element('div', 'gas-bar', this.gasFill),
+    this.gasValue,
+    ...this.hookLights,
+  );
   private noticeTimer: ReturnType<typeof setTimeout> | undefined;
   private hintTimer: ReturnType<typeof setTimeout> | undefined;
   private mode: AppMode = 'menu';
@@ -79,6 +91,7 @@ export class HUD {
       this.debug.root,
       this.inspection,
       this.crosshair,
+      this.gauge,
       element('div', 'hud-bottom', this.notice, this.hint, this.simulation.root),
     );
 
@@ -123,9 +136,9 @@ export class HUD {
     const keys =
       this.mode === 'observe'
         ? 'W A S D fly, Q and E down and up, wheel for speed, click to inspect, B to become the player where you point'
-        : view === 'third'
-          ? 'W A S D walk, Shift run, Space jump, wheel moves the camera, C for first person, V to leave the body'
-          : 'W A S D walk, Shift run, Space jump, C for third person, V to leave the body';
+        : `W A S D walk, Shift run, Space jump. Hold the left or right mouse button (or Q, E) to fire a hook; Space reels in, Shift gives gas. ${
+            view === 'third' ? 'Wheel moves the camera, C for first person' : 'C for third person'
+          }, V to leave the body`;
     setText(this.hint, this.captured ? keys : `Click the world to look around. ${keys}`);
     this.hint.classList.remove('is-gone');
     clearTimeout(this.hintTimer);
@@ -178,6 +191,13 @@ export class HUD {
       this.frameDetail,
       `${status.frameMilliseconds.toFixed(1)} ms, ${status.render.width} × ${status.render.height}`,
     );
+    const { gear } = status;
+    this.gasFill.style.transform = `scaleX(${gear.gas.toFixed(3)})`;
+    this.gauge.classList.toggle('is-low', gear.gas < 0.2);
+    setText(this.gasValue, `${Math.round(gear.gas * 100)}%`);
+    this.hookLights[0].dataset.state = gear.left;
+    this.hookLights[1].dataset.state = gear.right;
+    this.crosshair.dataset.aim = this.mode === 'play' ? gear.aim : '';
     if (this.root.classList.contains('show-debug')) this.debug.update(status, clock);
   }
 }

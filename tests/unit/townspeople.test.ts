@@ -279,6 +279,7 @@ describe('the Titans', () => {
     }
   });
 
+  // Half an hour of simulated roaming takes about a minute on a small computer.
   it('roam for half an hour without entering the town, passing a gate or touching anybody', () => {
     const world = createLand(9);
     const { titans, population } = world;
@@ -315,7 +316,7 @@ describe('the Titans', () => {
     expect(walked).toBeGreaterThan(1000);
     expect(reachedForPeople).toBe(0);
     expect(closestToPeople).toBeGreaterThan(20);
-  });
+  }, 180_000);
 
   it('send farmers running indoors before a Titan comes near, and out again once it has gone', () => {
     const world = createLand(10);

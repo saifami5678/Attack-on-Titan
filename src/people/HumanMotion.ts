@@ -21,6 +21,8 @@ export interface MotionInput {
   lookPitch: number;
   /** Metres of water around the legs. */
   waterDepth: number;
+  /** 1 while the grapple gear carries the body through the air, 0 otherwise. */
+  harness?: number;
 }
 
 /** Further than this, a head cannot turn away from its shoulders. */
@@ -44,6 +46,7 @@ export class HumanMotion {
   private readonly pose = new HumanPose();
   private readonly airborne = new HumanPose();
   private readonly swimming = new HumanPose();
+  private readonly riding = new HumanPose();
   private readonly previousVelocity = new Vector3();
   /** Smoothed acceleration, in the body's own directions. */
   private readonly push = new Vector3();
@@ -51,6 +54,8 @@ export class HumanMotion {
   private inAir = 0;
   private inWater = 0;
   private airSeconds = 0;
+  /** How far the body has taken the pose of riding the gear's wires, 0 to 1. */
+  private inHarness = 0;
   private fallSpeed = 0;
   /** How far the knees give way after landing, and how fast that changes. */
   private crouch = 0;
@@ -92,6 +97,7 @@ export class HumanMotion {
     this.medium = input.medium;
     this.inAir = input.medium === 'air' ? 1 : 0;
     this.inWater = input.medium === 'water' ? 1 : 0;
+    this.inHarness = input.medium === 'air' ? (input.harness ?? 0) : 0;
     this.previousVelocity.copy(input.velocity);
     this.push.set(0, 0, 0);
     this.crouch = 0;
@@ -215,11 +221,12 @@ export class HumanMotion {
     this.fallSpeed = Math.max(0, -input.velocity.y);
   }
 
-  private advance(seconds: number, { medium }: MotionInput, speed: number, gait: Gait): void {
+  private advance(seconds: number, { medium, harness }: MotionInput, speed: number, gait: Gait): void {
     const approach = (value: number, wanted: boolean, rise: number, fall: number): number =>
       value + (Number(wanted) - value) * ease(wanted ? rise : fall, seconds);
     this.inAir = approach(this.inAir, medium === 'air', 9, 16);
     this.inWater = approach(this.inWater, medium === 'water', 4.5, 5);
+    this.inHarness = approach(this.inHarness, (harness ?? 0) > 0.5, 6, 4);
     if (medium === 'air') this.airSeconds += seconds;
     if (medium === 'water') this.stroke = (this.stroke + seconds * strokeRate(speed)) % 1;
 
@@ -415,6 +422,48 @@ export class HumanMotion {
       arm.fist = 0.3 + 0.25 * leap;
       arm.palm.set(-side, -0.4, 0).normalize();
       arm.palmHold = 0.6;
+    });
+    if (this.inHarness > 0.002) {
+      this.setRidingPose(input);
+      pose.blend(this.riding, this.inHarness);
+    }
+  }
+
+  /**
+   * Riding the gear's wires: legs together with the knees bent, as on skis, the body leaning
+   * a little forwards, and both hands in front of the hips on the grips of the reels.
+   */
+  private setRidingPose(input: MotionInput): void {
+    const { riding: pose, skeleton } = this;
+    const leg = skeleton.legLength;
+    const look = this.lookFrom(input);
+    pose.hips.set(0, this.standingHips, 0);
+    pose.pelvis.pitch = 14 * DEGREES;
+    pose.pelvis.yaw = 0;
+    pose.pelvis.roll = 0;
+    pose.chest.pitch = 10 * DEGREES;
+    pose.chest.yaw = look.yaw * 0.3;
+    pose.chest.roll = 0;
+    pose.head.yaw = look.yaw * 0.7;
+    pose.head.pitch = look.pitch;
+    pose.head.roll = 0;
+    pose.legs.forEach((target, i) => {
+      const side = i === 0 ? 1 : -1;
+      target.ankle.set(side * 0.11, this.standingHips - leg * 0.78, -0.12);
+      target.footPitch = -30 * DEGREES;
+      target.footYaw = side * 4 * DEGREES;
+      target.toeBend = 0;
+      target.kneeOut = 0.06;
+      target.ground.set(0, 1, 0);
+    });
+    pose.arms.forEach((arm, i) => {
+      const side = i === 0 ? 1 : -1;
+      setArm(arm, side, 25 * DEGREES, 14 * DEGREES, 80 * DEGREES, 0.12);
+      arm.shrug = 4 * DEGREES;
+      arm.wrist = 10 * DEGREES;
+      arm.fist = 0.95;
+      arm.palm.set(-side, -0.3, 0).normalize();
+      arm.palmHold = 0.7;
     });
   }
 

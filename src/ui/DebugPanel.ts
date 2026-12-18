@@ -16,7 +16,7 @@ export class DebugPanel {
     this.root.setAttribute('aria-label', 'Debug information');
     this.addGroup('Speed', ['Frame', 'Processor', 'Graphics chip', 'Physics']);
     this.addGroup('Picture', ['Resolution', 'Draw calls', 'Triangles', 'GPU objects', 'Exposure']);
-    this.addGroup('World', ['View', 'Player', 'Body', 'Cell', 'Land detail', 'Rocks', 'Trees', 'Buildings', 'Townspeople', 'Titans']);
+    this.addGroup('World', ['View', 'Player', 'Body', 'Cell', 'Land detail', 'Rocks', 'Trees', 'Buildings', 'Townspeople', 'Titans', 'Gear']);
     this.addGroup('Simulation', ['Updates', 'Rate', 'Sky calculation', 'World built in']);
     this.addGroup('Sound', ['Sound', 'Loudest', 'Music']);
     this.addGroup('System', ['Memory', 'Chip']);
@@ -85,6 +85,14 @@ export class DebugPanel {
       titans.present === 0
         ? 'none'
         : `${titans.present} in the land, ${titans.drawn} drawn, nearest ${Math.round(titans.nearest)} m, ${titans.following} following you`,
+    );
+
+    const { gear } = status;
+    this.set(
+      'Gear',
+      `gas ${Math.round(gear.gas * 100)}%, left ${gear.left}, right ${gear.right}, aim ${gear.aim}${
+        gear.aim === 'out of reach' ? '' : ` at ${gear.aimDistance.toFixed(0)} m`
+      }${gear.flying ? ', flying' : ''}`,
     );
 
     this.set('Updates', status.simulationSteps.toLocaleString('en'));

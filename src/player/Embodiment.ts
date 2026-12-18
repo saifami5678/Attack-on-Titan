@@ -136,6 +136,11 @@ export class Embodiment {
     );
   }
 
+  /** Where the wires of the grapple gear leave the reels on the drawn body, or null without a body. */
+  reelPosition(side: 0 | 1, out: Vector3): Vector3 | null {
+    return this.avatar?.reelPosition(side, out) ?? null;
+  }
+
   /** Hides what the viewer must not see: their own head from inside, and tiny far-away people. */
   showTo(eye: Vector3): void {
     const { avatar, player } = this;

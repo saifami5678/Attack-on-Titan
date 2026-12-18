@@ -31,6 +31,15 @@ const FAST_SWIM_SPEED = 1.5;
 
 const DEGREES = Math.PI / 180;
 
+/** Steering in the air while the gear carries the body: leaning and swinging the legs, as on a swing. */
+const AIR_STEER = 3.5;
+/** Air resistance: a body falling freely would reach about MAX_FALL_SPEED. */
+const AIR_DRAG = GRAVITY / (MAX_FALL_SPEED * MAX_FALL_SPEED);
+/** Fastest that the gear ever carries anybody, in metres per second. */
+const TOP_FLIGHT_SPEED = 42;
+/** How quickly the ground slows a body that a wire drags along it. */
+const DRAG_ALONG_GROUND = 2.5;
+
 /** The steepest ground that a person can walk up. */
 const STEEPEST_CLIMB = 48 * DEGREES;
 
@@ -52,6 +61,14 @@ export interface MoveIntent {
   sprint: boolean;
   /** True when the body turns to face where it goes, so that it never walks backwards. */
   facesTravel?: boolean;
+}
+
+/** Something that pulls the body through the air, such as the grapple gear. */
+export interface Propulsion {
+  /** True while it moves the body. */
+  readonly carrying: boolean;
+  /** Adds its pulls and pushes to the velocity for one step, and keeps its wires from stretching. */
+  propel(seconds: number, feet: Readonly<Vector3>, velocity: Vector3, grounded: boolean): void;
 }
 
 export interface MovementSettings {
@@ -82,6 +99,11 @@ export class PlayerController {
   private sinceJumpPressed = Infinity;
   /** How much the ground under the body rises per metre towards +x and +z. */
   private readonly rise = { x: 0, z: 0 };
+  /**
+   * Carried by the gear, or still flying after it let go. The body then keeps its momentum
+   * instead of slowing to a walk, until it lands.
+   */
+  private launched = false;
 
   constructor(
     private readonly physics: PhysicsManager,
@@ -138,6 +160,11 @@ export class PlayerController {
     return this.velocity.y;
   }
 
+  /** True while the gear carries the body, and afterwards until it lands. */
+  get flying(): boolean {
+    return this.launched;
+  }
+
   get bodyCollider(): RAPIER.Collider {
     return this.collider;
   }
@@ -158,6 +185,7 @@ export class PlayerController {
     this.sinceJumpPressed = Infinity;
     this.rise.x = 0;
     this.rise.z = 0;
+    this.launched = false;
     this.placeBody();
   }
 
@@ -171,6 +199,7 @@ export class PlayerController {
   /**
    * One fixed step of walking, jumping, falling or swimming. Run before the physics world steps.
    * @param waterLevel height of the water surface here, or null where there is none
+   * @param propulsion the gear that may carry the body through the air
    */
   step(
     seconds: number,
@@ -178,6 +207,7 @@ export class PlayerController {
     yaw: number,
     settings: MovementSettings,
     waterLevel: number | null = null,
+    propulsion: Propulsion | null = null,
   ): void {
     this.previousFeet.copy(this.feet);
     this.sinceGround = this.onGround ? 0 : this.sinceGround + seconds;
@@ -186,10 +216,58 @@ export class PlayerController {
     if (this.depth > SWIM_FROM) this.isSwimming = true;
     else if (this.depth < STAND_FROM) this.isSwimming = false;
 
-    this.steer(seconds, intent, yaw, settings);
-    if (this.isSwimming && waterLevel !== null) this.float(seconds, waterLevel);
-    else this.jumpOrFall(seconds, settings);
+    if (propulsion?.carrying) this.launched = true;
+    else if (this.onGround || this.isSwimming) this.launched = false;
+    if (this.launched) {
+      this.fly(seconds, intent, yaw, settings, propulsion);
+    } else {
+      this.steer(seconds, intent, yaw, settings);
+      if (this.isSwimming && waterLevel !== null) this.float(seconds, waterLevel);
+      else this.jumpOrFall(seconds, settings);
+    }
     this.move(seconds);
+  }
+
+  /** Swinging on the wires and flying after them: momentum stays, air and ground slow it a little. */
+  private fly(
+    seconds: number,
+    intent: MoveIntent,
+    yaw: number,
+    settings: MovementSettings,
+    propulsion: Propulsion | null,
+  ): void {
+    const { velocity } = this;
+    const length = Math.hypot(intent.strafe, intent.advance);
+    if (length > 0) {
+      const strafe = intent.strafe / length;
+      const advance = intent.advance / length;
+      const sin = Math.sin(yaw);
+      const cos = Math.cos(yaw);
+      velocity.x += (strafe * cos - advance * sin) * AIR_STEER * seconds;
+      velocity.z += (-strafe * sin - advance * cos) * AIR_STEER * seconds;
+    }
+    if (this.onGround) {
+      // Dragged along the ground by a wire: the feet slide and slow the body down.
+      const grip = Math.exp(-DRAG_ALONG_GROUND * seconds);
+      velocity.x *= grip;
+      velocity.z *= grip;
+      velocity.y = -GRAVITY * seconds;
+    } else {
+      velocity.y -= GRAVITY * seconds;
+    }
+    velocity.multiplyScalar(1 / (1 + AIR_DRAG * velocity.length() * seconds));
+    propulsion?.propel(seconds, this.feet, velocity, this.onGround);
+    // Only a pull stronger than gravity lifts a body off the ground.
+    if (this.onGround && velocity.y <= 0) velocity.y = -0.35;
+    if (this.sinceJumpPressed < JUMP_MEMORY && this.sinceGround < EDGE_GRACE) {
+      velocity.y = Math.max(velocity.y, Math.sqrt(2 * GRAVITY * settings.jumpHeight));
+      this.sinceJumpPressed = Infinity;
+      this.sinceGround = Infinity;
+      this.onGround = false;
+    }
+    const speed = velocity.length();
+    if (speed > TOP_FLIGHT_SPEED) velocity.multiplyScalar(TOP_FLIGHT_SPEED / speed);
+    velocity.y = Math.max(-MAX_FALL_SPEED, velocity.y);
   }
 
   /** How steeply the ground under the body rises in a direction, in metres per metre. */
@@ -274,7 +352,7 @@ export class PlayerController {
 
     // The physics engine slides a body that walks into rising ground along the slope, which
     // leaves less of the pace the steeper it is. People keep their pace, so ask for more.
-    const uphill = this.onGround ? this.gradeTowards(this.velocity.x, this.velocity.z) : 0;
+    const uphill = this.onGround && !this.launched ? this.gradeTowards(this.velocity.x, this.velocity.z) : 0;
     const tilt = this.rise.x * this.rise.x + this.rise.z * this.rise.z;
     const kept = uphill > 0 ? 1 - (uphill * uphill) / (1 + tilt) : 1;
     const desired = {
@@ -300,8 +378,17 @@ export class PlayerController {
       landed = true;
     }
 
-    // Bumping your head stops the climb; being blocked by a wall stops the push.
-    if (rising && moved.y < desired.y * 0.5) this.velocity.y = 0;
+    if (this.launched) {
+      // Whatever stopped the body also took that part of its momentum; it slides along the rest.
+      if (Math.hypot(moved.x - desired.x, moved.z - desired.z) > 1e-4) {
+        this.velocity.x = moved.x / seconds;
+        this.velocity.z = moved.z / seconds;
+      }
+      if (!landed && Math.abs(moved.y - desired.y) > 1e-4) this.velocity.y = moved.y / seconds;
+    } else if (rising && moved.y < desired.y * 0.5) {
+      // Bumping your head stops the climb; being blocked by a wall stops the push.
+      this.velocity.y = 0;
+    }
     this.onGround = landed;
     if (landed) this.sinceGround = 0;
     this.feet.x = Math.min(BORDER, Math.max(-BORDER, this.feet.x + moved.x));
@@ -310,7 +397,7 @@ export class PlayerController {
 
     // Climbing counts as progress too, or steep stairs would feel like walls.
     const travelled = Math.hypot(moved.x, moved.z, Math.max(0, moved.y));
-    if (travelled < wanted * 0.5) {
+    if (!this.launched && travelled < wanted * 0.5) {
       this.velocity.x = moved.x / seconds;
       this.velocity.z = moved.z / seconds;
     }

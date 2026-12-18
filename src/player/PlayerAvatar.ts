@@ -9,6 +9,7 @@ import { SWIMMING_DEPTH } from '../people/Swimming';
 import { createHumanMaterial, createHumanUniforms, type HumanUniforms } from '../rendering/HumanMaterial';
 import type { QualityPreset } from '../rendering/QualityPresets';
 import type { WorldUniforms } from '../rendering/WorldShading';
+import { createGearModel, type GearModel } from './GearModel';
 import type { PlayerController } from './PlayerController';
 
 const DEGREES = Math.PI / 180;
@@ -37,6 +38,8 @@ interface AvatarParts {
   material: ReturnType<typeof createHumanMaterial>;
   uniforms: HumanUniforms;
   textures: Texture[];
+  /** The grapple gear on the belt. */
+  gear: GearModel;
 }
 
 /** The player's visible body: follows the controller, moves like a person and gets wet. */
@@ -89,7 +92,11 @@ export class PlayerAvatar {
     const material = createHumanMaterial(worldUniforms, uniforms, files.colour, files.detail);
     const model = new HumanModel(files, material, preset.personDetail);
     const textures = [files.colour, files.detail];
-    return new PlayerAvatar(character, { model, material, uniforms, textures }, surroundings);
+    const { skeleton } = model;
+    const beltHeight = skeleton.hipCentre.y + 0.09;
+    const gear = createGearModel(model.outlineAt(beltHeight), beltHeight, skeleton.rest('pelvis'));
+    model.attach('pelvis', gear.group);
+    return new PlayerAvatar(character, { model, material, uniforms, textures, gear }, surroundings);
   }
 
   get object(): Object3D {
@@ -128,6 +135,7 @@ export class PlayerAvatar {
     input.velocity.copy(player.motion);
     input.medium = player.medium;
     input.waterDepth = player.waterDepth;
+    input.harness = player.flying ? 1 : 0;
     input.lookYaw = look?.yaw ?? motion.yaw;
     input.lookPitch = look?.pitch ?? 0;
     input.facing = this.chooseFacing(look, view, player.speed);
@@ -227,13 +235,21 @@ export class PlayerAvatar {
     return this.motion.toWorld(eye, this.place, out);
   }
 
+  /** Where a wire of the grapple gear leaves its reel, as drawn now. */
+  reelPosition(side: 0 | 1, out: Vector3): Vector3 {
+    const reel = this.parts.gear.reels[side];
+    reel.updateWorldMatrix(true, false);
+    return reel.getWorldPosition(out);
+  }
+
   /** Height above the feet that a camera behind the body should look past. */
   shoulderHeight(player: PlayerController): number {
     return player.medium === 'water' ? SWIMMING_DEPTH + 0.2 : this.parts.model.skeleton.eyes.y - 0.06;
   }
 
   dispose(): void {
-    const { model, material, textures } = this.parts;
+    const { model, material, textures, gear } = this.parts;
+    gear.dispose();
     model.root.removeFromParent();
     model.dispose();
     material.dispose();

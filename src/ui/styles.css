@@ -395,8 +395,95 @@ dd {
   opacity: 0;
 }
 
-.hud.is-captured[data-mode='observe'] .crosshair {
+.hud.is-captured[data-mode='observe'] .crosshair,
+.hud.is-captured[data-mode='play'] .crosshair {
   opacity: 1;
+}
+
+/* While playing, the mark shows what a hook fired now would do: hold, slip off, or fall short. */
+.hud[data-mode='play'] .crosshair {
+  width: 9px;
+  height: 9px;
+  margin: -4.5px;
+  background: transparent;
+  border: 1.5px solid rgb(255 255 255 / 55%);
+  box-shadow: 0 0 0 1px rgb(0 0 0 / 35%);
+  transition: border-color 120ms, transform 120ms;
+}
+
+.hud[data-mode='play'] .crosshair[data-aim='holds'] {
+  border-color: var(--accent);
+  transform: scale(1.25);
+}
+
+.hud[data-mode='play'] .crosshair[data-aim='slips'] {
+  border-color: #e0a95a;
+}
+
+/* Under the place panel: the hints, the time panel and the debug panel never cover it. */
+.gear-gauge {
+  position: absolute;
+  top: 66px;
+  left: 14px;
+  display: none;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 11px;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+
+.hud[data-mode='play'] .gear-gauge {
+  display: flex;
+}
+
+.gas-label {
+  color: var(--text-quiet);
+}
+
+.gas-bar {
+  width: 96px;
+  height: 6px;
+  overflow: hidden;
+  border-radius: 3px;
+  background: rgb(214 228 232 / 14%);
+}
+
+.gas-fill {
+  height: 100%;
+  background: var(--accent);
+  transform-origin: left;
+  transition: transform 150ms linear;
+}
+
+.gear-gauge.is-low .gas-fill {
+  background: #e0a95a;
+}
+
+.gas-value {
+  min-width: 3.2em;
+  text-align: right;
+}
+
+.hook-light {
+  display: inline-grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  border: 1px solid var(--line);
+  border-radius: 50%;
+  color: var(--text-quiet);
+  font-size: 11px;
+}
+
+.hook-light[data-state='flying'],
+.hook-light[data-state='returning'] {
+  border-color: var(--accent);
+}
+
+.hook-light[data-state='holding'] {
+  background: var(--accent);
+  color: var(--accent-ink);
 }
 
 .inspection {

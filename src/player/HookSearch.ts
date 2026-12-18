@@ -1,0 +1,103 @@
+import { Vector3 } from 'three';
+import type RAPIER from '@dimforge/rapier3d-compat';
+import type { PhysicsManager, RayHit } from '../physics/PhysicsManager';
+import type { HookSearch, HookTarget } from './GrappleGear';
+
+/**
+ * A hook that bites a wall's face looks for the top of that wall from these heights above
+ * the bite in turn, the next one only when the first is still inside the wall...
+ */
+const LEDGE_PROBES = [2.5, 4.5];
+/** ...this far behind the face: past the parapets along the great wall's edges. */
+const LEDGE_INSIDE = 0.8;
+/** What juts out is looked for from this far in front of the bite... */
+const FRONT_FROM = 4;
+/** ...from this far below the bite up to the top, at these steps, and counted up to this far. */
+const FRONT_BELOW = 2;
+const FRONT_STEP = 0.6;
+const FRONT_MOST = 3;
+const DOWN = new Vector3(0, -1, 0);
+
+/** Finds something along a line that is not part of the physics world. */
+type RayTest = (origin: Vector3, direction: Vector3, reach: number) => { distance: number } | null;
+
+export interface HookSurroundings {
+  physics: PhysicsManager;
+  /** The wearer's own body, which the hooks leave from. */
+  body?: RAPIER.Collider;
+  /** Trees far from the player are not solid, so they are looked up separately. */
+  treeOnRay?: RayTest;
+  /** Things a hook cannot hold on to, such as the smooth skin of a Titan. */
+  smoothOnRay?: RayTest;
+}
+
+/**
+ * What the hooks of the grapple gear meet. They pass people by, hold on solid things and
+ * trees, and slip off Titans.
+ * @param surroundings what is there now, or null before the world exists
+ */
+export function createHookSearch(surroundings: () => HookSurroundings | null): HookSearch {
+  return (origin, direction, reach): HookTarget | null => {
+    const here = surroundings();
+    if (!here) return null;
+    const { physics, body } = here;
+    const hit = physics.castRay(origin, direction, reach, body, (thing) => thing !== 'person');
+    const solid = hit?.distance ?? reach;
+    const tree = here.treeOnRay?.(origin, direction, solid) ?? null;
+    const smooth = here.smoothOnRay?.(origin, direction, tree?.distance ?? solid) ?? null;
+    if (smooth) return { distance: smooth.distance, grips: false, ledge: null, front: 0 };
+    if (tree) return { distance: tree.distance, grips: true, ledge: null, front: 0 };
+    if (!hit) return null;
+    const ledge = ledgeBy(hit, physics, body);
+    const front = ledge === null ? 0 : frontBy(hit, ledge, direction, physics, body);
+    return { distance: hit.distance, grips: true, ledge, front };
+  };
+}
+
+const notPeople = (thing: string): boolean => thing !== 'person';
+
+/**
+ * The top that a hook's wearer can climb onto: the surface itself if it faces up, or the top
+ * of a wall a little above where the hook bit into its face.
+ */
+function ledgeBy(hit: RayHit, physics: PhysicsManager, body?: RAPIER.Collider): number | null {
+  if (hit.normal.y > 0.6) return hit.point.y;
+  const across = Math.hypot(hit.normal.x, hit.normal.z);
+  if (hit.normal.y < -0.3 || across < 1e-3) return null;
+  const probe = new Vector3();
+  for (const height of LEDGE_PROBES) {
+    probe.set(
+      hit.point.x - (hit.normal.x / across) * LEDGE_INSIDE,
+      hit.point.y + height,
+      hit.point.z - (hit.normal.z / across) * LEDGE_INSIDE,
+    );
+    const top = physics.castRay(probe, DOWN, height + 0.3, body, notPeople);
+    // A ray that starts inside the wall finds it at once: then its top is higher still.
+    if (top && top.distance <= 0.01) continue;
+    return top && top.normal.y > 0.6 ? top.point.y : null;
+  }
+  return null;
+}
+
+/**
+ * How far the thing that a hook bit juts out towards the wearer, measured back along the
+ * hook's flight from the bite, anywhere from a little below the bite up to the top: 0 on a
+ * plain wall, about half a metre under a parapet on brackets, and the distance to the edge
+ * for a hook on a roof or the walkway itself.
+ */
+function frontBy(hit: RayHit, ledge: number, direction: Vector3, physics: PhysicsManager, body?: RAPIER.Collider): number {
+  const level = Math.hypot(direction.x, direction.z);
+  if (level < 0.05) return 0;
+  const along = new Vector3(direction.x / level, 0, direction.z / level);
+  const origin = new Vector3();
+  let front = 0;
+  const lowest = Math.min(hit.point.y, ledge) - FRONT_BELOW;
+  for (let y = ledge - 0.1; y >= lowest; y -= FRONT_STEP) {
+    origin.set(hit.point.x - along.x * FRONT_FROM, y, hit.point.z - along.z * FRONT_FROM);
+    const met = physics.castRay(origin, along, FRONT_FROM + 0.5, body, notPeople);
+    // Only faces turned towards the wearer count, not the ground or something already inside.
+    if (!met || met.distance <= 0.01 || met.normal.dot(along) > -0.3) continue;
+    front = Math.max(front, FRONT_FROM - met.distance);
+  }
+  return Math.min(front, FRONT_MOST);
+}

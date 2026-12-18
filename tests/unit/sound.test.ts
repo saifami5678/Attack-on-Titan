@@ -16,6 +16,7 @@ import { DEFAULT_SETTINGS, sanitizeSettings } from '../../src/core/Configuration
 import type { GroundKind } from '../../src/world/GroundRules';
 import { SeededRandom } from '../../src/world/WorldSeed';
 import { THUD_SECONDS, titanStepSamples } from '../../src/audio/TitanSteps';
+import { BITE_SECONDS, SHOT_SECONDS, hookBiteSamples, hookShotSamples } from '../../src/audio/GearSounds';
 
 const rms = (values: Float32Array, from = 0, to = values.length): number => {
   let sum = 0;
@@ -221,5 +222,44 @@ describe('the footfalls of Titans', () => {
     // Every variant is a little different, and the same each time.
     expect(titanStepSamples(rate, 1)[2000]).not.toBe(samples[2000]);
     expect(titanStepSamples(rate, 0)[2000]).toBe(samples[2000]);
+  });
+});
+
+/** Typical frequency of a sound, from how much neighbouring samples differ. */
+function typicalFrequency(samples: Float32Array, rate: number): number {
+  let power = 0;
+  let change = 0;
+  for (let i = 1; i < samples.length; i += 1) {
+    power += samples[i] * samples[i];
+    change += (samples[i] - samples[i - 1]) ** 2;
+  }
+  return (Math.sqrt(change / power) * rate) / (2 * Math.PI);
+}
+
+describe('the sounds of the grapple gear', () => {
+  it('are made in code, peak at 0.8, end in silence and are the same each time', () => {
+    const rate = 48_000;
+    const sounds = [
+      { name: 'shot', samples: hookShotSamples(rate, 0), seconds: SHOT_SECONDS },
+      { name: 'bite', samples: hookBiteSamples(rate, true), seconds: BITE_SECONDS },
+      { name: 'slip', samples: hookBiteSamples(rate, false), seconds: BITE_SECONDS },
+    ];
+    for (const { samples, seconds } of sounds) {
+      expect(samples.length).toBe(Math.round(seconds * rate));
+      let peak = 0;
+      for (const value of samples) {
+        expect(Number.isFinite(value)).toBe(true);
+        peak = Math.max(peak, Math.abs(value));
+      }
+      expect(peak).toBeCloseTo(0.8, 5);
+      expect(Math.abs(samples[samples.length - 1])).toBeLessThan(1e-6);
+    }
+    const [shot, bite, slip] = sounds.map(({ samples }) => typicalFrequency(samples, rate));
+    console.info(`Hook leaving the reel ${shot.toFixed(0)} Hz, biting in ${bite.toFixed(0)} Hz, slipping off ${slip.toFixed(0)} Hz`);
+    // A hook that bites sounds dull; one that slips off rings thin and high.
+    expect(slip).toBeGreaterThan(bite * 2);
+    expect(shot).toBeGreaterThan(800);
+    expect(hookShotSamples(rate, 1)[3000]).not.toBe(sounds[0].samples[3000]);
+    expect(hookShotSamples(rate, 0)[3000]).toBe(sounds[0].samples[3000]);
   });
 });
