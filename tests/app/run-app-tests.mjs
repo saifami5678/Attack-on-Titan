@@ -95,19 +95,22 @@ async function hold(keys, milliseconds) {
 }
 
 /** Average brightness of the land (the lower half of the view), 0 to 255. */
-async function landBrightness(name) {
+async function landBrightness(name, area = 'land') {
   const image = await page.screenshot({ path: join(OUTPUT, `${name}.png`) });
-  return page.evaluate(async (data) => {
+  // 'land' is the lower half of the view; 'view' is everything between the bars at the top
+  // and the bottom, sky included, so that a street lamp nearby cannot outweigh the night.
+  const [from, rows] = area === 'land' ? [24, 14] : [4, 34];
+  return page.evaluate(async ({ data, from, rows }) => {
     const bytes = Uint8Array.from(atob(data), (c) => c.charCodeAt(0));
     const bitmap = await createImageBitmap(new Blob([bytes], { type: 'image/png' }));
     const canvas = new OffscreenCanvas(64, 43);
     const context = canvas.getContext('2d', { willReadFrequently: true });
     context.drawImage(bitmap, 0, 0, 64, 43);
-    const pixels = context.getImageData(0, 24, 64, 14).data;
+    const pixels = context.getImageData(0, from, 64, rows).data;
     let sum = 0;
     for (let i = 0; i < pixels.length; i += 4) sum += (pixels[i] + pixels[i + 1] + pixels[i + 2]) / 3;
     return sum / (pixels.length / 4);
-  }, image.toString('base64'));
+  }, { data: image.toString('base64'), from, rows });
 }
 
 console.log('\nMain menu');
@@ -133,7 +136,8 @@ await check('the menu lets you choose who you are', async () => {
         return configuration.settings.character === wanted && engine.body.avatar?.character === wanted;
       },
       name,
-      { timeout: 30_000 },
+      // Dressing another person takes about ten seconds on a small computer, more when it is busy.
+      { timeout: 90_000 },
     );
     await wait(1200);
     await page.screenshot({ path: join(OUTPUT, `menu-${name}.png`) });
@@ -184,13 +188,20 @@ await check('Shift runs faster', async () => {
 await check('Space jumps and the player lands again', async () => {
   await wait(900);
   const start = (await app.status()).body.y;
-  await page.keyboard.press('Space');
+  // Held for a moment, and watched until the body is down again: a busy computer may draw
+  // only a few pictures a second, and the jump happens on the next of them.
+  await page.keyboard.down('Space');
+  await wait(100);
+  await page.keyboard.up('Space');
   let highest = 0;
-  for (let i = 0; i < 20; i += 1) {
+  const started = Date.now();
+  while (Date.now() - started < 3000) {
     await wait(25);
-    highest = Math.max(highest, (await app.status()).body.y - start);
+    const { body, grounded } = await app.status();
+    highest = Math.max(highest, body.y - start);
+    if (highest > 0.3 && grounded) break;
   }
-  await wait(900);
+  await wait(600);
   const after = await app.status();
   expect(highest > 0.3 && highest < 0.7, `rose ${highest.toFixed(2)} m`);
   expect(after.grounded, 'did not land');
@@ -291,6 +302,7 @@ await check('] speeds time up and [ slows it down', async () => {
 
 await check('daylight changes from noon to dusk to night', async () => {
   const levels = {};
+  const views = {};
   const waits = [];
   for (const [name, hour] of [['noon', 12], ['dusk', 18.6], ['midnight', 0.1]]) {
     await setHour(hour);
@@ -300,9 +312,12 @@ await check('daylight changes from noon to dusk to night', async () => {
     waits.push(Date.now() - started);
     await wait(1500);
     levels[name] = await landBrightness(name);
+    views[name] = await landBrightness(name, 'view');
   }
   expect(levels.noon > levels.dusk * 1.15, `noon ${levels.noon} is not clearly brighter than dusk ${levels.dusk}`);
-  expect(levels.dusk > levels.midnight * 1.15, `midnight ${levels.midnight} is not clearly darker than dusk ${levels.dusk}`);
+  // The sky at dusk is still bright, while a street lamp may light the ground beside the
+  // player at night: so night is judged by the whole view.
+  expect(views.dusk > views.midnight * 1.15, `midnight ${views.midnight} is not clearly darker than dusk ${views.dusk} (whole view)`);
   const shown = Object.entries(levels).map(([name, level]) => `${name} ${level.toFixed(0)}`).join(', ');
   return `${shown}; light followed after ${waits.map((ms) => (ms / 1000).toFixed(1)).join(', ')} s`;
 });
@@ -895,8 +910,9 @@ await check('a new seed creates different land', async () => {
   await page.locator('.seed-input').fill('Northern Reach');
   await page.getByRole('button', { name: 'Create world' }).click();
   await page.waitForFunction(() => document.querySelector('#loading.is-open'), null, { timeout: 5000 });
+  // Creating a world takes half a minute on a small computer, and much longer while it is busy.
   await page.waitForFunction(() => !document.querySelector('#loading.is-open'), null, {
-    timeout: 120_000,
+    timeout: 300_000,
   });
   const after = await sample();
   expect(before.some((height, i) => Math.abs(height - after[i]) > 5), 'the land is the same');

@@ -16,6 +16,8 @@ const EYES = 1.62;
 const WALL = { face: -40, top: FLOOR + 30 };
 /** A tower 40 m high, far to the east. */
 const TOWER = { x: 200, z: -40, top: FLOOR + 40 };
+/** A house 8 m square with walls 6 m high and a roof as steep as 60 degrees, far to the west. */
+const HOUSE = { x: -150, z: 0, half: 4, eaves: FLOOR + 6 };
 
 beforeAll(() => initialisePhysics());
 
@@ -48,6 +50,15 @@ function createYard(
     physics.addStatic(RAPIER.ColliderDesc.cuboid(80, 15, 2).setTranslation(0, FLOOR + 15, WALL.face - 2), 'great wall');
   }
   physics.addStatic(RAPIER.ColliderDesc.cuboid(3, 20, 3).setTranslation(TOWER.x, FLOOR + 20, TOWER.z), 'house');
+  const { x, z, half, eaves } = HOUSE;
+  physics.addStatic(RAPIER.ColliderDesc.cuboid(half, (eaves - FLOOR) / 2, half).setTranslation(x, (eaves + FLOOR) / 2, z), 'house');
+  const ridge = eaves + half * Math.tan(Math.PI / 3);
+  const roof = RAPIER.ColliderDesc.convexHull(new Float32Array([
+    x - half, eaves, z - half, x + half, eaves, z - half, x - half, eaves, z + half, x + half, eaves, z + half,
+    x - half, ridge, z, x + half, ridge, z,
+  ]));
+  if (!roof) throw new Error('The roof has no shape');
+  physics.addStatic(roof, 'house');
   // A parapet 1 m high and 0.4 m thick along the near edge of the wall's top...
   if (options.parapet === 'plain') {
     physics.addStatic(RAPIER.ColliderDesc.cuboid(80, 0.5, 0.2).setTranslation(0, WALL.top + 0.5, WALL.face - 0.2), 'great wall');
@@ -272,6 +283,14 @@ describe('the grapple gear', () => {
     expect(yard.player.grounded).toBe(true);
     expect(position.y).toBeCloseTo(WALL.top, 0);
     expect(position.z).toBeLessThan(WALL.face - 0.4);
+  });
+
+  it('finds no top to climb onto under a steep roof', () => {
+    const yard = createYard(new Vector3(HOUSE.x, FLOOR + 0.05, HOUSE.z + 14));
+    run(yard, 0.3, LET_GO, new Vector3(0, 0, -1));
+    const aim = yard.gear.aim(yard.eye(), lookAt(yard, HOUSE.x, HOUSE.eaves - 1, HOUSE.z + HOUSE.half), yard.player.position);
+    expect(aim.grips).toBe(true);
+    expect(aim.ledge).toBeNull();
   });
 
   it('finds no top far above where the hook bit, and the wearer hangs there', () => {

@@ -4,12 +4,16 @@ import type { PhysicsManager, RayHit } from '../physics/PhysicsManager';
 import type { HookSearch, HookTarget } from './GrappleGear';
 
 /**
- * A hook that bites a wall's face looks for the top of that wall from these heights above
- * the bite in turn, the next one only when the first is still inside the wall...
+ * A hook that bites a wall's face looks down for the top of that wall from these heights above
+ * the bite, the higher one when the lower is still inside the wall or meets no level top...
  */
 const LEDGE_PROBES = [2.5, 4.5];
-/** ...this far behind the face: past the parapets along the great wall's edges. */
-const LEDGE_INSIDE = 0.8;
+/**
+ * ...this far behind the face: past the parapets along the great wall's edges, and then a
+ * little further. The physics engine now and then reports a slope where a long wall's top
+ * is level, so one look is not trusted on its own.
+ */
+const LEDGE_INSIDE = [0.8, 1.3];
 /** What juts out is looked for from this far in front of the bite... */
 const FRONT_FROM = 4;
 /** ...from this far below the bite up to the top, at these steps, and counted up to this far. */
@@ -73,16 +77,20 @@ function ledgeBy(hit: RayHit, physics: PhysicsManager, body?: RAPIER.Collider): 
   const across = Math.hypot(hit.normal.x, hit.normal.z);
   if (hit.normal.y < -0.3 || across < 1e-3) return null;
   const probe = new Vector3();
-  for (const height of LEDGE_PROBES) {
-    probe.set(
-      hit.point.x - (hit.normal.x / across) * LEDGE_INSIDE,
-      hit.point.y + height,
-      hit.point.z - (hit.normal.z / across) * LEDGE_INSIDE,
-    );
-    const top = physics.castRay(probe, DOWN, height + 0.3, body, notPeople);
-    // A ray that starts inside the wall finds it at once: then its top is higher still.
-    if (top && top.distance <= 0.01) continue;
-    return top && top.normal.y > 0.6 ? top.point.y : null;
+  for (const inside of LEDGE_INSIDE) {
+    for (const height of LEDGE_PROBES) {
+      probe.set(
+        hit.point.x - (hit.normal.x / across) * inside,
+        hit.point.y + height,
+        hit.point.z - (hit.normal.z / across) * inside,
+      );
+      const top = physics.castRay(probe, DOWN, height + 0.3, body, notPeople);
+      // Nothing behind the face here: a thin wall, so look further in.
+      if (!top) break;
+      if (top.normal.y > 0.6 && top.distance > 0.01) return top.point.y;
+      // A ray that starts inside the wall finds it at once, and a slope is no top to stand
+      // on: both are looked at once more from higher up.
+    }
   }
   return null;
 }
