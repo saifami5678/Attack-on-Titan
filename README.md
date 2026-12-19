@@ -77,7 +77,7 @@ faster on small computers.
 1. Install **Node.js** (the program that runs the project) if you have not already:
    open <https://nodejs.org>, download the version marked **LTS**, and install it with
    the default choices.
-2. Open the project folder: **Makoto's sim** on your desktop (the folder this file is in).
+2. Open the project folder (the folder this file is in).
 3. Double-click **start-titan-world.bat**.
 
 Your browser opens by itself. The first time, the world is created and kept on your
