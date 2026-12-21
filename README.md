@@ -63,16 +63,26 @@ faster on small computers.
   bottle of gas on the back (an original design, without blades). Each reel fires a hook on
   a 75-metre wire towards the middle of the view: hold the left mouse button (or Q) for the
   left hook and the right mouse button (or E) for the right one, and let go to release it.
-  A hook holds on walls, roofs, trees, rocks and the ground; it passes people by and slips
-  off a Titan's smooth skin. The reel winds in at 15 metres per second and pulls you
-  towards the hook, so you swing around it and keep your speed after letting go. **Space**
-  winds in faster (27 m/s) and **Shift** gives a push of gas in the air; both use gas.
+  Both hooks work at the same time: hold one, turn, and fire the other at the next
+  building. A hook holds on walls, roofs, trees, rocks and the ground; it passes people by
+  and slips off a Titan's smooth skin. The reel winds in at 15 metres per second and pulls
+  you towards the hook, so you swing around it and keep your speed after letting go.
+  **Space** winds in faster (27 m/s). **Shift** in the air gives a push of gas towards
+  where you look, starting with a burst at each press. Gas carries you far and slows a
+  fall, but it cannot lift you: only the hooks keep you up. Both use gas.
   When a hook bites a wall or a roof up to about four metres below its top, you climb
   over the edge onto it. The mark in the middle of the view turns blue where a hook would hold and orange
   where it would slip off. The gauge at the top left shows the gas, which refills on
   the ground: in four seconds inside the walls, slowly outside them.
 
-## Start it
+## Play online
+
+Open <https://saifami5678.github.io/Titan-world/> in Chrome or Edge. Nothing needs to be
+installed. The first visit downloads about 27 MB (about 30 MB more for the sharpest
+graphics settings) and creates the world, which takes up to a minute or two; the browser
+keeps both, so later visits start faster.
+
+## Start it on your own computer
 
 1. Install **Node.js** (the program that runs the project) if you have not already:
    open <https://nodejs.org>, download the version marked **LTS**, and install it with
@@ -80,10 +90,11 @@ faster on small computers.
 2. Open the project folder (the folder this file is in).
 3. Double-click **start-titan-world.bat**.
 
-Your browser opens by itself. The first time, the world is created and kept on your
-computer: that takes about half a minute, and up to two minutes on a small computer that
-is already hot. After that it opens in about 10 to 40 seconds. Keep the black window open
-while you play, and close it when you want to stop.
+Your browser opens by itself. After an update, the black window first prepares the game,
+which takes up to a minute, once. The first time, the world is also created and kept on
+your computer: that takes about half a minute, and up to two minutes on a small computer
+that is already hot. After that the menu appears in about 6 to 10 seconds on a Surface
+Go 3. Keep the black window open while you play, and close it when you want to stop.
 
 If you prefer VS Code: open the folder, choose **Terminal > New Terminal**, type
 `npm.cmd run start` and press Enter.
@@ -134,6 +145,8 @@ All settings are in the main menu and are remembered after you close the browser
 
 - **Player:** woman or man, third or first person.
 - **Graphics**
+  - *Lowest*: for old or very weak computers. Fewer pixels, simpler shadows, grass, trees,
+    townspeople and lake, so the picture is plainer but smoother.
   - *Performance*: for tablets and laptops with built-in graphics, such as a Surface Go.
   - *Balanced*: for mid-range PCs.
   - *High Quality*: for PCs with a separate graphics card.
@@ -141,7 +154,7 @@ All settings are in the main menu and are remembered after you close the browser
   The sharper settings also show more townspeople in detail, and from further away. The
   first time you choose Balanced or High Quality, sharper pictures of the ground and the
   buildings (about 30 MB) are loaded once.
-- **Pictures per second:** *Automatic* draws 30 on Performance and 60 otherwise. 30 keeps
+- **Pictures per second:** *Automatic* draws 30 on Lowest and Performance and 60 otherwise. 30 keeps
   a tablet without a fan from overheating; it then stays smooth for longer.
 - **Soften the picture slightly when needed**: lowers the resolution a little when the
   computer gets hot, and raises it again when it cools.
@@ -187,10 +200,16 @@ All settings are in the main menu and are remembered after you close the browser
 
 | Command | What it does |
 |---|---|
-| `npm.cmd run start` | Starts the app and opens the browser |
+| `npm.cmd run start` | Plays the finished build, made again only when the code changed, and opens the browser (`tools/start.mjs`) |
+| `npm.cmd run dev` | The development server: slower to open, but shows changes to the code at once |
 | `npm.cmd run check` | Checks the code, runs the unit tests, makes a finished build (about 2 minutes) |
 | `npm.cmd run test:app` | Uses the app in an invisible Chrome window with real key presses (about 5 minutes) |
 | `npm.cmd run build` | Makes a finished copy in `dist` |
+| `npm.cmd run test:published` | Builds, then plays the finished copy from a sub-address, as GitHub Pages serves it (about 2 minutes) |
+
+Every upload of `main` to GitHub publishes the game again: GitHub checks the code, runs
+the unit tests and builds it (`.github/workflows/pages.yml`). If anything fails, the
+previous version stays online. The **Actions** tab on GitHub shows how it went.
 
 How the code is organised is described in [CLAUDE.md](CLAUDE.md).
 

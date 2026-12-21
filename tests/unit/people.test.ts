@@ -4,6 +4,7 @@ import { Vector3 } from 'three';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { CHARACTERS, type Character } from '../../src/people/Characters';
 import type { GroundProbe } from '../../src/people/Footwork';
+import { DEGREES } from '../../src/people/Gait';
 import { HumanMotion, type Medium, type MotionInput } from '../../src/people/HumanMotion';
 import { HumanSkeleton, type RestBone } from '../../src/people/HumanSkeleton';
 
@@ -348,6 +349,84 @@ describe('stairs and hills', () => {
     expect(flat.stride).toBeGreaterThan(0.6);
     expect(hill.stride).toBeLessThan(flat.stride * 0.8);
     expect(hill.lean).toBeGreaterThan(flat.lean + 0.04);
+  });
+});
+
+describe('riding the wires of the grapple gear', () => {
+  const flat: GroundProbe = () => ({ height: 0, normal: new Vector3(0, 1, 0) });
+
+  /**
+   * The body after two seconds carried through the air at a steady velocity, facing north:
+   * how far the trunk leans forwards (degrees, from the pelvis to the neck), and where each
+   * ankle is from the pelvis, in the body's own directions (Z forwards).
+   */
+  const rideAt = (
+    character: Character,
+    velocity: Vector3,
+    medium: Medium = 'air',
+  ): { lean: number; ankles: Vector3[]; legLength: number; steps: number } => {
+    const skeleton = skeletons.get(character);
+    if (!skeleton) throw new Error(`No skeleton for ${character}`);
+    let steps = 0;
+    const motion = new HumanMotion(skeleton, () => (steps += 1));
+    const input: MotionInput = {
+      position: new Vector3(0, medium === 'air' ? 30 : 0, 0),
+      velocity: velocity.clone(),
+      medium,
+      facing: 0,
+      lookYaw: 0,
+      lookPitch: 0,
+      waterDepth: 0,
+      harness: 1,
+    };
+    motion.reset(input, flat);
+    for (let t = 0; t < 2; t += STEP) {
+      input.position.addScaledVector(input.velocity, STEP);
+      motion.update(STEP, input, flat);
+    }
+    const at = (name: string): Vector3 => skeleton.places[skeleton.number(name)].clone();
+    const pelvis = at('pelvis');
+    const trunk = at('neck').sub(pelvis);
+    return {
+      lean: Math.atan2(trunk.z, trunk.y) / DEGREES,
+      ankles: ['left_foot', 'right_foot'].map((name) => at(name).sub(pelvis)),
+      legLength: skeleton.legLength,
+      steps,
+    };
+  };
+
+  it('lies forwards with the legs trailing in fast level flight, nearly straight', () => {
+    for (const character of CHARACTERS) {
+      const { lean, ankles, legLength } = rideAt(character, new Vector3(0, 0, -16));
+      expect(lean, character).toBeGreaterThan(28);
+      expect(lean, character).toBeLessThan(60);
+      for (const ankle of ankles) {
+        expect(ankle.z, `${character}: the feet trail behind`).toBeLessThan(-0.35 * legLength);
+        expect(ankle.length(), `${character}: the knees are nearly straight`).toBeGreaterThan(0.85 * legLength);
+      }
+    }
+  });
+
+  it('hangs upright with the legs below when still, or when pulled steeply up', () => {
+    for (const character of CHARACTERS) {
+      for (const [label, velocity] of [['hanging', new Vector3(0, 0, 0)], ['pulled up', new Vector3(0, 12, -3)]] as const) {
+        const { lean, ankles, legLength } = rideAt(character, velocity);
+        expect(Math.abs(lean), `${character}, ${label}`).toBeLessThan(20);
+        for (const ankle of ankles) {
+          expect(Math.abs(ankle.z), `${character}, ${label}: the feet are below`).toBeLessThan(0.3 * legLength);
+          expect(ankle.y, `${character}, ${label}`).toBeLessThan(-0.75 * legLength);
+        }
+      }
+    }
+  });
+
+  it('skims with the feet in front, without steps, when a wire drags the body along the ground', () => {
+    for (const character of CHARACTERS) {
+      const { lean, ankles, legLength, steps } = rideAt(character, new Vector3(0, 0, -14), 'ground');
+      expect(lean, character).toBeLessThan(0);
+      expect(steps, character).toBe(0);
+      for (const ankle of ankles) expect(ankle.z, `${character}: the feet are in front`).toBeGreaterThan(0.15 * legLength);
+    }
   });
 });
 

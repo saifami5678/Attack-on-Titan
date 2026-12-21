@@ -33,6 +33,13 @@ The owner set the order of Phases 2 to 4; the rest follows the original plan and
    together with a first round of speed work (ready-made materials, kept world, frame limit).
    Part 6 (owner's request, 2026-12-18): a grapple gear for moving around, like the gear in
    AoT but an original design with no blades and no fighting (done), then the speed work.
+   Owner's requests of 2026-12-21, in this order: playable on GitHub Pages; both hooks at
+   once with the mouse, swinging on hooks with a stronger gas push that cannot lift anybody,
+   and natural legs in the air; a lowest setting for weak computers, faster loading and no
+   buildings popping in (with the speed work); natural legs when walking and running; going
+   inside homes; a taller, grander wall, a denser town of 3 to 5 storey houses, livelier
+   streets and sharper graphics on strong computers; bigger, more numerous and more
+   realistic Titans. Fighting Titans was chosen too, to be planned with the storyline.
    Owner's choices: a caught player fades out and wakes up safe inside the walls, with no gore;
    Titans are original, smooth like mannequins and unclothed; music and sounds are CC0
    recordings.
@@ -46,12 +53,22 @@ done. Steam charges a fee per game, which the S$0 budget does not cover yet.
 
 Use `npm.cmd`, because PowerShell may block `npm`.
 
-- `npm.cmd run dev`: start without opening a browser
+- `npm.cmd run dev`: the development server, without opening a browser
+- `npm.cmd run start` (and `start-titan-world.bat`): plays the finished build, rebuilt only
+  when a source changed (`tools/start.mjs`); it reaches the menu about twice as fast
 - `npm.cmd run check`: type check, unit tests, build
 - `npm.cmd run test:app`: drives the real app in the installed Chrome; pictures go to
   `tests/app/output`
+- `npm.cmd run test:published`: builds, then plays the build from a sub-address as GitHub
+  Pages serves it (`tests/app/check-published.mjs`)
 
 Adding `?automation` to the address exposes `window.titanWorld` for tests.
+
+**Publishing.** The game is public at https://saifami5678.github.io/Titan-world/ (repository
+`saifami5678/Titan-world`). Every push to `main` runs `.github/workflows/pages.yml`: `npm run
+check`, then the build goes online. The build uses relative addresses (`base: './'` in
+`vite.config.ts`) and the game finds its own files from `document.baseURI`, so never write
+addresses that start with `/`.
 
 ## Where things are
 
@@ -170,10 +187,17 @@ Adding `?automation` to the address exposes `window.titanWorld` for tests.
   and the hook lets go on top. A climb comes up no faster than it takes to rise about a
   metre above the edge, and above the top the wire pays out instead of pulling back. Gas is
   used only to wind fast and to push in the air, and the push works only once the gear has
-  lifted the body, so an ordinary jump with Shift held stays a jump. `Engine` reads the
+  lifted the body, so an ordinary jump with Shift held stays a jump. A push starts with a
+  burst (`BURST`), and its upward part never exceeds `BOOST_UP`, less than gravity: gas
+  carries the wearer far but only hooks keep them up (the owner's choice). `Engine` reads the
   controls each fixed step (left/right mouse button or Q/E, Space, Shift; the right button
   zooms only in Observe mode), and `HUD` shows the gas and whether a hook would hold where
-  the view points. Tests are in `tests/unit/gear.test.ts`.
+  the view points. Browsers report a second mouse button only as a pointer movement, so
+  `InputManager` compares the `buttons` of every pointer event (`buttonChanges`). On the
+  wires the body takes its pose from its velocity (`HumanMotion.followFlight`): fast level
+  flight lays it forwards with the legs trailing, a steep pull or hanging keeps it upright,
+  and a body dragged along the ground faster than 5 m/s skims as if towed on skis, without
+  steps. Tests are in `tests/unit/gear.test.ts`, `input.test.ts` and `people.test.ts`.
 - **Ready-made materials.** Ground and building photos are packed beforehand
   (`tools/pack-materials.mjs`) into BC7, which the graphics chip reads directly, with all
   smaller copies made. `MaterialLibrary` downloads `base.bin` always and `sharp.bin` only for

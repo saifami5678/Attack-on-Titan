@@ -60,6 +60,41 @@ export interface QualityPreset {
 }
 
 export const QUALITY_PRESETS: Readonly<Record<QualityLevel, QualityPreset>> = {
+  // For old or very weak computers: fewer pixels, smaller pictures, nearer details and a
+  // simpler lake, but the same world. Houses keep Performance's distances, so that fewer
+  // change shape while flying past.
+  lowest: {
+    label: 'Lowest',
+    description: 'For old or very weak computers: plainer, but smoother',
+    frameLimit: 30,
+    renderScale: 0.5,
+    multisampling: 0,
+    shadowMapSize: 512,
+    shadowRange: 28,
+    grassCastsShadows: false,
+    grassRadius: 24,
+    grassDensity: 55,
+    cloudResolution: 512,
+    terrainDetail: 0.6,
+    rockDistance: 260,
+    detailedTreeDistance: 8,
+    solidTreeDistance: 28,
+    treeDistance: 900,
+    treePictureSize: 64,
+    detailedHouseDistance: 22,
+    plainHouseDistance: 95,
+    landmarkDistance: 18,
+    propDistance: 60,
+    anisotropy: 1,
+    groundTextureSize: 512,
+    personTextureSize: 512,
+    personDetail: 1,
+    crowd: { detailed: 4, simple: 24, distance: 160, textureSize: 256 },
+    richGround: false,
+    bloom: false,
+    contactShading: false,
+    mirrorSteps: 6,
+  },
   performance: {
     label: 'Performance',
     description: 'For tablets and laptops with built-in graphics',

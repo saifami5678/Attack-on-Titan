@@ -6,7 +6,7 @@
  */
 import { CHARACTERS, type Character } from '../people/Characters';
 
-export const QUALITY_LEVELS = ['performance', 'balanced', 'high'] as const;
+export const QUALITY_LEVELS = ['lowest', 'performance', 'balanced', 'high'] as const;
 export type QualityLevel = (typeof QUALITY_LEVELS)[number];
 
 /** Seeing through the player's own eyes, or from behind their shoulder. */

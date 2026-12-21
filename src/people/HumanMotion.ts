@@ -30,6 +30,10 @@ const HEAD_TURN = 78 * DEGREES;
 /** A standing body turns along once the head has turned this far. */
 const BODY_FOLLOWS = 52 * DEGREES;
 const GRAVITY = 9.81;
+/** Metres per second above which a body that a wire drags along the ground skims over it. */
+const TOWED_FROM = 5;
+/** Feet this close above the ground count as skimming over it. */
+const SKIMMING = 0.6;
 
 const ease = (rate: number, seconds: number): number => 1 - Math.exp(-rate * seconds);
 
@@ -56,6 +60,13 @@ export class HumanMotion {
   private airSeconds = 0;
   /** How far the body has taken the pose of riding the gear's wires, 0 to 1. */
   private inHarness = 0;
+  /**
+   * How the body lies while riding the wires, eased so that it never jumps: forward lean,
+   * how far behind the body the legs trail (both in radians) and banking into turns.
+   */
+  private readonly flight = { lean: 0, trail: 0, bank: 0 };
+  /** How far the body takes the pose of being towed along the ground by a wire, 0 to 1. */
+  private towed = 0;
   private fallSpeed = 0;
   /** How far the knees give way after landing, and how fast that changes. */
   private crouch = 0;
@@ -98,6 +109,10 @@ export class HumanMotion {
     this.inAir = input.medium === 'air' ? 1 : 0;
     this.inWater = input.medium === 'water' ? 1 : 0;
     this.inHarness = input.medium === 'air' ? (input.harness ?? 0) : 0;
+    this.flight.lean = 0;
+    this.flight.trail = 0;
+    this.flight.bank = 0;
+    this.towed = 0;
     this.previousVelocity.copy(input.velocity);
     this.push.set(0, 0, 0);
     this.crouch = 0;
@@ -155,6 +170,17 @@ export class HumanMotion {
   update(seconds: number, input: MotionInput, probe: GroundProbe): void {
     if (seconds <= 0) return;
     const speed = Math.hypot(input.velocity.x, input.velocity.z);
+    // Dragged along the ground by a wire, faster than anybody runs: the feet skim over it, as
+    // when towed on skis, instead of taking running steps.
+    // Judged by the height above the ground too, because such a body keeps touching down and
+    // lifting off, which would make the pose waver.
+    let towed = (input.harness ?? 0) > 0.5 && speed > TOWED_FROM;
+    if (towed && input.medium !== 'ground') {
+      const below = probe(input.position.x, input.position.z, input.position.y);
+      towed = below !== null && input.position.y - below.height < SKIMMING;
+    }
+    this.towed += (Number(towed) - this.towed) * ease(towed ? 8 : 3, seconds);
+    if (towed) input = { ...input, medium: 'air' };
     this.turnBody(seconds, input, speed);
     this.feelPush(seconds, input);
     this.senseSlope(seconds, input, speed);
@@ -168,6 +194,7 @@ export class HumanMotion {
     this.advance(seconds, input, speed, gait);
 
     this.setGroundPose(seconds, input, gait);
+    this.followFlight(seconds, input);
     if (this.inAir > 0.002) {
       this.setAirPose(input);
       this.pose.blend(this.airborne, this.inAir);
@@ -430,40 +457,78 @@ export class HumanMotion {
   }
 
   /**
-   * Riding the gear's wires: legs together with the knees bent, as on skis, the body leaning
-   * a little forwards, and both hands in front of the hips on the grips of the reels.
+   * How the body wants to lie on the wires, from how it moves: fast level flight lays it
+   * forwards with the legs trailing in the wind, as a ski jumper; a steep pull upwards or
+   * hanging still keeps it upright with the legs below; dropping into a swing brings the legs
+   * forwards to swing through; and it banks into turns.
+   */
+  private followFlight(seconds: number, { velocity }: MotionInput): void {
+    const sin = Math.sin(this.yaw);
+    const cos = Math.cos(this.yaw);
+    const ahead = -sin * velocity.x - cos * velocity.z;
+    const level = Math.hypot(velocity.x, velocity.z);
+    const fast = smoothstep(3, 18, ahead);
+    const upright = smoothstep(0.4, 1.2, Math.atan2(velocity.y, Math.max(level, 0.1)));
+    const dropping = smoothstep(2, 10, -velocity.y) * (1 - 0.5 * fast);
+    const flying = (8 + 40 * fast * (1 - upright)) * DEGREES;
+    // Towed along the ground: leaning back against the pull with the feet out in front.
+    const lean = flying + (-12 * DEGREES - flying) * this.towed;
+    const trail = (1 - this.towed) * (flying + (10 * fast - 24 * dropping) * DEGREES) - 22 * DEGREES * this.towed;
+    // Leaning into a turn, as on a bicycle: the sideways push is in metres per second squared.
+    const bank = Math.max(-22, Math.min(22, -this.push.x * 2.2)) * DEGREES;
+    const share = ease(3.5, seconds);
+    this.flight.lean += (lean - this.flight.lean) * share;
+    this.flight.trail += (trail - this.flight.trail) * share;
+    this.flight.bank += (bank - this.flight.bank) * share;
+  }
+
+  /**
+   * Riding the gear's wires: the body lies as `followFlight` decided, the legs nearly straight
+   * and a little uneven, the feet pointed, and both hands on the grips of the reels at the hips.
    */
   private setRidingPose(input: MotionInput): void {
-    const { riding: pose, skeleton } = this;
+    const { riding: pose, skeleton, flight } = this;
     const leg = skeleton.legLength;
     const look = this.lookFrom(input);
     pose.hips.set(0, this.standingHips, 0);
-    pose.pelvis.pitch = 14 * DEGREES;
+    pose.pelvis.pitch = flight.lean;
     pose.pelvis.yaw = 0;
-    pose.pelvis.roll = 0;
-    pose.chest.pitch = 10 * DEGREES;
+    pose.pelvis.roll = flight.bank;
+    pose.chest.pitch = flight.lean + 6 * DEGREES;
     pose.chest.yaw = look.yaw * 0.3;
-    pose.chest.roll = 0;
+    pose.chest.roll = flight.bank * 0.6;
+    // The head keeps looking where the player looks, whatever the body does.
     pose.head.yaw = look.yaw * 0.7;
     pose.head.pitch = look.pitch;
     pose.head.roll = 0;
+    // A slow, small difference between the legs keeps them from looking stiff.
+    const drift = Math.sin(this.airSeconds * 1.3) * 0.025;
     pose.legs.forEach((target, i) => {
       const side = i === 0 ? 1 : -1;
-      target.ankle.set(side * 0.11, this.standingHips - leg * 0.78, -0.12);
-      target.footPitch = -30 * DEGREES;
-      target.footYaw = side * 4 * DEGREES;
+      // Towed, the knees give a little more, as on skis.
+      const reach = leg * ((i === 0 ? 0.93 + drift : 0.975 - drift) - 0.07 * this.towed);
+      const trail = flight.trail + (i === 0 ? 4 : -3) * DEGREES;
+      target.ankle.set(
+        side * (0.1 + 0.03 * i),
+        this.standingHips - Math.cos(trail) * reach,
+        -Math.sin(trail) * reach,
+      );
+      // Toes pointed, about along the shin.
+      target.footPitch = -(trail + 38 * DEGREES);
+      target.footYaw = side * 6 * DEGREES;
       target.toeBend = 0;
-      target.kneeOut = 0.06;
+      target.kneeOut = 0.04;
       target.ground.set(0, 1, 0);
     });
     pose.arms.forEach((arm, i) => {
       const side = i === 0 ? 1 : -1;
-      setArm(arm, side, 25 * DEGREES, 14 * DEGREES, 80 * DEGREES, 0.12);
-      arm.shrug = 4 * DEGREES;
-      arm.wrist = 10 * DEGREES;
+      // Fists on the grips beside the hips, elbows a little out.
+      setArm(arm, side, 8 * DEGREES, 20 * DEGREES, 48 * DEGREES, 0);
+      arm.shrug = 3 * DEGREES;
+      arm.wrist = 8 * DEGREES;
       arm.fist = 0.95;
-      arm.palm.set(-side, -0.3, 0).normalize();
-      arm.palmHold = 0.7;
+      arm.palm.set(-side, 0, 0);
+      arm.palmHold = 0.6;
     });
   }
 

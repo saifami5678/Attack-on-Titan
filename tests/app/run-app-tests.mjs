@@ -880,7 +880,7 @@ await check('M opens the menu, the world waits, and Continue returns to the same
 
 await check('every graphics setting works', async () => {
   const sizes = [];
-  for (const level of ['balanced', 'high', 'performance']) {
+  for (const level of ['balanced', 'high', 'lowest', 'performance']) {
     await page.evaluate(() => window.titanWorld.engine.setMode('menu'));
     await page.locator(`[data-quality="${level}"]`).click();
     await page.waitForFunction(

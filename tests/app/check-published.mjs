@@ -29,9 +29,11 @@ if (!existsSync(join(DIST, 'index.html'))) {
 // Like GitHub Pages: the folder without its slash is sent on to the address with it, and
 // ranges are answered, which the music player asks for.
 const server = createServer((request, response) => {
-  const path = decodeURIComponent(new URL(request.url, 'http://x').pathname);
+  const { pathname, search } = new URL(request.url, 'http://x');
+  const path = decodeURIComponent(pathname);
   if (path === SUB.slice(0, -1)) {
-    response.writeHead(301, { location: SUB }).end();
+    // The rest of the address, such as ?automation, goes along.
+    response.writeHead(301, { location: SUB + search }).end();
     return;
   }
   if (!path.startsWith(SUB)) {
@@ -79,9 +81,12 @@ page.on('console', (message) => {
 });
 page.on('pageerror', (error) => problems.push(`uncaught: ${error.message}`));
 page.on('requestfailed', (request) => problems.push(`failed: ${request.url()} (${request.failure()?.errorText})`));
+/** Bytes sent by the server, as a first visit downloads them. */
+let downloaded = 0;
 page.on('response', (response) => {
   const url = new URL(response.url());
   if (url.origin !== origin) return;
+  downloaded += Number(response.headers()['content-length'] ?? 0);
   // The address without its slash is only sent on, as GitHub Pages does.
   if (!url.pathname.startsWith(SUB) && response.status() !== 301) outside.add(url.pathname);
   if (response.status() >= 400) problems.push(`missing: ${url.pathname} (${response.status()})`);
@@ -106,7 +111,7 @@ try {
     null,
     { timeout: 300_000 },
   ).finally(() => clearInterval(progress));
-  console.log(`      ready after ${Math.round((Date.now() - started) / 1000)} s (first visit, world created)`);
+  console.log(`      ready after ${Math.round((Date.now() - started) / 1000)} s (first visit, world created); ${(downloaded / 1e6).toFixed(0)} MB downloaded`);
   report(await page.locator('.menu.is-open').isVisible(), 'the main menu opens');
 
   await page.locator('button[data-mode="play"]').click();
