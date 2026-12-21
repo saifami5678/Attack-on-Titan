@@ -71,7 +71,10 @@ const context = await browser.newContext({
 const page = await context.newPage();
 const problems = [];
 const outside = new Set();
+/** Everything the game wrote to the console, shown when the check stops. */
+const messages = [];
 page.on('console', (message) => {
+  messages.push(`${message.type()}: ${message.text()}`);
   if (message.type() === 'error' || message.type() === 'warning') problems.push(`${message.type()}: ${message.text()}`);
 });
 page.on('pageerror', (error) => problems.push(`uncaught: ${error.message}`));
@@ -79,7 +82,8 @@ page.on('requestfailed', (request) => problems.push(`failed: ${request.url()} ($
 page.on('response', (response) => {
   const url = new URL(response.url());
   if (url.origin !== origin) return;
-  if (!url.pathname.startsWith(SUB)) outside.add(url.pathname);
+  // The address without its slash is only sent on, as GitHub Pages does.
+  if (!url.pathname.startsWith(SUB) && response.status() !== 301) outside.add(url.pathname);
   if (response.status() >= 400) problems.push(`missing: ${url.pathname} (${response.status()})`);
 });
 
@@ -93,11 +97,15 @@ try {
   const started = Date.now();
   // Without the slash, as people may type it.
   await page.goto(`${origin}${SUB.slice(0, -1)}?automation`, { timeout: 90_000 });
+  const progress = setInterval(async () => {
+    const text = await page.locator('#loading').textContent().catch(() => '');
+    console.log(`      ${Math.round((Date.now() - started) / 1000)} s: ${text.trim().replace(/\s+/g, ' ')}`);
+  }, 15_000);
   await page.waitForFunction(
     () => window.titanWorld?.engine && !document.querySelector('#loading.is-open'),
     null,
     { timeout: 300_000 },
-  );
+  ).finally(() => clearInterval(progress));
   console.log(`      ready after ${Math.round((Date.now() - started) / 1000)} s (first visit, world created)`);
   report(await page.locator('.menu.is-open').isVisible(), 'the main menu opens');
 
@@ -117,6 +125,8 @@ try {
   if (loading) console.log(`      the loading screen says: ${loading.trim().replace(/\s+/g, ' ')}`);
   if (outside.size) console.log(`      asked for outside ${SUB}: ${[...outside].join(', ')}`);
   for (const problem of problems) console.log(`      ${problem}`);
+  console.log('      last messages from the game:');
+  for (const message of messages.slice(-15)) console.log(`        ${message.slice(0, 300)}`);
   await page.screenshot({ path: join(OUTPUT, 'published.png') }).catch(() => {});
 } finally {
   await context.close();
