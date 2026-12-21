@@ -364,6 +364,47 @@ describe('the grapple gear', () => {
     expect(yard.gear.gas).toBe(0);
   });
 
+  it('pushes with gas in a burst at each press, but gas alone lifts nobody', () => {
+    // Lifted high by a hook near the top of the tower, which is close by.
+    const yard = createYard(new Vector3(TOWER.x - 6, FLOOR + 0.05, TOWER.z + 30));
+    run(yard, 0.3, LET_GO, new Vector3(0, 0, -1));
+    run(yard, 2.4, LEFT, lookAt(yard, TOWER.x, FLOOR + 36, TOWER.z + 3));
+    const { player, gear } = yard;
+    expect(player.position.y - FLOOR).toBeGreaterThan(15);
+
+    // Let go and push level to the west: first the burst, then the steady push.
+    const west = new Vector3(-1, 0, 0);
+    const gained = (seconds: number): number => {
+      const before = player.motion.x;
+      run(yard, seconds, { ...LET_GO, boost: true }, west);
+      return before - player.motion.x;
+    };
+    const burst = gained(0.3);
+    const steady = gained(0.3);
+    expect(player.grounded).toBe(false);
+    expect(burst).toBeGreaterThan(9);
+    expect(steady).toBeGreaterThan(3.5);
+    expect(burst).toBeGreaterThan(steady * 2);
+    // Let go of the push and press again: another burst.
+    run(yard, 0.1, LET_GO, west);
+    expect(gained(0.3)).toBeGreaterThan(9);
+
+    // Pushing straight up only slows the fall: the body never gains speed upwards.
+    const used = gear.gas;
+    const before = player.motion.y;
+    let previous = before;
+    let rose = false;
+    run(yard, 1.5, { ...LET_GO, boost: true }, new Vector3(0, 1, 0), STILL, () => {
+      if (!player.grounded && player.motion.y > previous + 1e-6) rose = true;
+      previous = player.motion.y;
+    });
+    expect(rose).toBe(false);
+    expect(gear.gas).toBeLessThan(used);
+    // Falling without gas loses 9.8 m/s of upward speed a second; with it, about 2.8.
+    if (!player.grounded) expect(player.motion.y).toBeGreaterThan(before - 1.5 * 5);
+    console.log(`burst ${burst.toFixed(1)} m/s, steady ${steady.toFixed(1)} m/s in 0.3 s; gas left ${(gear.gas * 100).toFixed(0)}%`);
+  });
+
   it('lets go when the player stops playing, and is stowed at once when moved elsewhere', () => {
     const yard = createYard(new Vector3(0, FLOOR + 0.05, 0));
     run(yard, 0.3, LET_GO, new Vector3(0, 0, -1));

@@ -49,6 +49,27 @@ const HELD_KEYS: Readonly<Record<string, readonly HeldAction[]>> = {
 /** Mouse buttons that work the hooks while the mouse steers the view. */
 const HOOK_BUTTONS: Readonly<Partial<Record<HeldAction, number>>> = { hookLeft: 0, hookRight: 2 };
 
+/** Mouse buttons (left, middle, right) and their bits in `PointerEvent.buttons`. */
+const BUTTON_BITS: readonly (readonly [button: number, bit: number])[] = [[0, 1], [1, 4], [2, 2]];
+
+/**
+ * Buttons pressed and let go since `held` was right, read from the `buttons` of a pointer
+ * event. Browsers send "pointerdown" only for the first button pressed and "pointerup" only
+ * for the last one let go: a second button pressed, or one of two let go, comes as a
+ * "pointermove". Without comparing every event, the second hook would never fire, and a hook
+ * whose button was let go first would stay out.
+ */
+export function buttonChanges(held: ReadonlySet<number>, buttons: number): { pressed: number[]; released: number[] } {
+  const pressed: number[] = [];
+  const released: number[] = [];
+  for (const [button, bit] of BUTTON_BITS) {
+    const down = (buttons & bit) !== 0;
+    if (down && !held.has(button)) pressed.push(button);
+    if (!down && held.has(button)) released.push(button);
+  }
+  return { pressed, released };
+}
+
 const TAP_KEYS: Readonly<Record<string, TapAction>> = {
   Space: 'jump',
   KeyP: 'pause',
@@ -205,6 +226,7 @@ export class InputManager {
   };
 
   private readonly handlePointerMove = (event: PointerEvent): void => {
+    this.followButtons(event);
     if (!this.enabled || !(this.captured || this.dragging)) return;
     this.lookX += event.movementX;
     this.lookY += event.movementY;
@@ -213,21 +235,40 @@ export class InputManager {
 
   private readonly handlePointerDown = (event: PointerEvent): void => {
     if (!this.enabled) return;
-    this.heldButtons.add(event.button);
-    if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
-    if (this.captured) {
-      this.capturedButtons.add(event.button);
-      if (event.button === 0) this.onTap('inspect');
-      return;
-    }
-    this.dragging = true;
-    this.dragPixels = 0;
-    if (event.button === 0) void this.capture();
+    this.press(event.button);
   };
 
+  /** Notices buttons pressed or let go while another button is held (see `buttonChanges`). */
+  private followButtons(event: PointerEvent): void {
+    const { pressed, released } = buttonChanges(this.heldButtons, event.buttons);
+    for (const button of released) this.release(button);
+    // Only while the mouse steers the view: a press elsewhere, such as on a menu, is not for the game.
+    if (this.enabled && (this.captured || this.dragging)) for (const button of pressed) this.press(button);
+  }
+
+  private press(button: number): void {
+    this.heldButtons.add(button);
+    if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
+    if (this.captured) {
+      this.capturedButtons.add(button);
+      if (button === 0) this.onTap('inspect');
+      return;
+    }
+    if (!this.dragging) {
+      this.dragging = true;
+      this.dragPixels = 0;
+    }
+    if (button === 0) void this.capture();
+  }
+
+  private release(button: number): void {
+    this.heldButtons.delete(button);
+    this.capturedButtons.delete(button);
+  }
+
   private readonly handlePointerUp = (event: PointerEvent): void => {
-    this.heldButtons.delete(event.button);
-    this.capturedButtons.delete(event.button);
+    this.release(event.button);
+    for (const button of buttonChanges(this.heldButtons, event.buttons).released) this.release(button);
     // Where the browser will not capture the mouse, a click without dragging still inspects.
     const clicked = this.dragging && event.button === 0 && this.dragPixels < CLICK_PIXELS;
     this.dragging = false;

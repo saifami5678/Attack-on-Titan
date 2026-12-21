@@ -12,6 +12,7 @@
     "preview": "vite preview",
     "test": "vitest run",
     "test:app": "node tests/app/run-app-tests.mjs",
+    "test:published": "npm run build && node tests/app/check-published.mjs",
     "check": "npm run typecheck && npm run test && npm run build"
   },
   "dependencies": {

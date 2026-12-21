@@ -4,6 +4,10 @@ import { worldVersion } from './tools/world-version.mjs';
 
 export default defineConfig({
   define: { __WORLD_VERSION__: JSON.stringify(worldVersion()) },
+  // Relative addresses, so the built game also works from a sub-address such as
+  // https://<name>.github.io/Titan-world/ (GitHub Pages). The game finds its own files
+  // relative to the page too (document.baseURI).
+  base: './',
   server: { port: 5173, strictPort: false },
   // The same address as during development, because browsers keep settings per address.
   preview: { port: 5173, strictPort: false },

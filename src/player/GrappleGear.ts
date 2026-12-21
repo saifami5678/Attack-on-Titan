@@ -75,11 +75,20 @@ const GAS_WIND_SPEED = 27;
 const PULL = 30;
 /** Two wires pull together, but not twice as hard. */
 const BOTH_SHARE = 0.68;
-/** Push of the gas in the air. */
-const BOOST = 13;
-/** Seconds of reeling in or boosting that a full bottle lasts. Boosting uses gas a little faster. */
+/** Push of the gas in the air, in metres per second squared, towards where the view looks. */
+const BOOST = 16;
+/**
+ * The most of any push that goes upwards: less than gravity, so gas slows a fall and carries
+ * the wearer far, but lifts nobody. Only the hooks keep the wearer up.
+ */
+const BOOST_UP = 7;
+/** Each push starts with a burst: this much more for BURST_SECONDS, about 6 m/s more speed. */
+const BURST = 22;
+const BURST_SECONDS = 0.3;
+/** Seconds of reeling in or boosting that a full bottle lasts. Boosting uses gas a little faster, a burst much faster. */
 const GAS_SECONDS = 14;
 const BOOST_GAS = 1.4;
+const BURST_GAS = 3;
 /** Seconds to fill the bottle while standing on the ground inside the walls, and outside them. */
 const REFILL_INSIDE = 4;
 const REFILL_OUTSIDE = 60;
@@ -235,6 +244,9 @@ export class GrappleGear {
   /** The gear has lifted the body off the ground, and it has not landed since. */
   private aloft = false;
   private grounded = true;
+  /** Seconds left of the burst that starts a push of gas, and whether the next push starts with one. */
+  private burst = 0;
+  private burstReady = true;
   private readonly pressed = [false, false];
   private readonly look = new Vector3(0, 0, -1);
   private readonly reels = new Vector3();
@@ -326,7 +338,15 @@ export class GrappleGear {
     this.grounded = wearer.grounded;
     if (this.holding) this.aloft = true;
     else if (wearer.grounded) this.aloft = false;
-    this.hiss = (this.boosting ? BOOST_GAS : 0) + (this.reeling ? 1 : 0);
+    // A push starts with a burst: at a new press, or when the gear lifts somebody who holds it.
+    this.burst = Math.max(0, this.burst - seconds);
+    if (!this.boosting) this.burst = 0;
+    else if (this.burstReady) {
+      this.burst = BURST_SECONDS;
+      this.burstReady = false;
+    }
+    if (!controls.boost || wearer.grounded) this.burstReady = true;
+    this.hiss = (this.boosting ? BOOST_GAS + (this.burst > 0 ? BURST_GAS : 0) : 0) + (this.reeling ? 1 : 0);
     this.gas = Math.max(0, this.gas - (this.hiss * seconds) / GAS_SECONDS);
     if (wearer.grounded && !this.holding) {
       const { x, z } = wearer.position;
@@ -383,7 +403,12 @@ export class GrappleGear {
         velocity.z -= (velocity.z - inwards.z * inward) * calm;
       }
     }
-    if (this.boosting && !grounded) velocity.addScaledVector(this.look, BOOST * seconds);
+    if (this.boosting && !grounded) {
+      const push = BOOST + (this.burst > 0 ? BURST : 0);
+      velocity.x += this.look.x * push * seconds;
+      velocity.y += Math.min(this.look.y * push, BOOST_UP) * seconds;
+      velocity.z += this.look.z * push * seconds;
+    }
 
     // The reel takes in all slack, so a holding wire only ever gets shorter.
     for (const hook of holding) {
@@ -460,5 +485,7 @@ export class GrappleGear {
     this.controls = { ...LET_GO };
     this.hiss = 0;
     this.aloft = false;
+    this.burst = 0;
+    this.burstReady = true;
   }
 }
