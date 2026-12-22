@@ -26,7 +26,9 @@ export type TapAction =
   | 'inspect'
   | 'switchMode'
   | 'becomePlayer'
-  | 'changeView';
+  | 'changeView'
+  /** A slash of the knives. */
+  | 'slash';
 
 // Codes describe positions on the keyboard, so WASD works on any keyboard layout.
 // Q and E fly down and up while observing, and work the hooks while playing.
@@ -70,7 +72,7 @@ export function buttonChanges(held: ReadonlySet<number>, buttons: number): { pre
   return { pressed, released };
 }
 
-const TAP_KEYS: Readonly<Record<string, TapAction>> = {
+export const TAP_KEYS: Readonly<Record<string, TapAction>> = {
   Space: 'jump',
   KeyP: 'pause',
   BracketLeft: 'slower',
@@ -81,7 +83,11 @@ const TAP_KEYS: Readonly<Record<string, TapAction>> = {
   KeyV: 'switchMode',
   KeyB: 'becomePlayer',
   KeyC: 'changeView',
+  KeyF: 'slash',
 };
+
+/** Taps of the mouse buttons while the mouse steers the view: the left one also inspects, the middle one slashes. */
+export const BUTTON_TAPS: Readonly<Partial<Record<number, TapAction>>> = { 0: 'inspect', 1: 'slash' };
 
 /** Radians the view turns per pixel of mouse movement at sensitivity 1. */
 const RADIANS_PER_PIXEL = 0.0021;
@@ -251,7 +257,8 @@ export class InputManager {
     if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
     if (this.captured) {
       this.capturedButtons.add(button);
-      if (button === 0) this.onTap('inspect');
+      const tap = BUTTON_TAPS[button];
+      if (tap) this.onTap(tap);
       return;
     }
     if (!this.dragging) {

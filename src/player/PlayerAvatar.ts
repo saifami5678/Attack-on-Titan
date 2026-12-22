@@ -10,6 +10,8 @@ import { createHumanMaterial, createHumanUniforms, type HumanUniforms } from '..
 import type { QualityPreset } from '../rendering/QualityPresets';
 import type { WorldUniforms } from '../rendering/WorldShading';
 import { createGearModel, type GearModel } from './GearModel';
+import { createKnifeModels, type KnifeModels } from './KnifeModel';
+import type { Knives } from './Knives';
 import type { PlayerController } from './PlayerController';
 
 const DEGREES = Math.PI / 180;
@@ -40,6 +42,8 @@ interface AvatarParts {
   textures: Texture[];
   /** The grapple gear on the belt. */
   gear: GearModel;
+  /** A knife in each hand. */
+  knives: KnifeModels;
 }
 
 /** The player's visible body: follows the controller, moves like a person and gets wet. */
@@ -68,6 +72,8 @@ export class PlayerAvatar {
   private climb = 0;
   /** Eye position that ignores the small movements of every step. */
   private readonly calmEye = new Vector3();
+  /** The knives in the hands, which move the arms when they slash. */
+  knives: Knives | null = null;
 
   private constructor(
     readonly character: Character,
@@ -79,6 +85,7 @@ export class PlayerAvatar {
       if (waterDepth > 0.02) surroundings.disturbWater(spot.x, spot.z, Math.min(0.5, 0.2 + waterDepth * 0.4));
       surroundings.footfall(spot, Math.hypot(velocity.x, velocity.z), waterDepth);
     });
+    this.motion.adjust = (pose) => this.knives?.shape(pose);
   }
 
   static async load(
@@ -96,7 +103,10 @@ export class PlayerAvatar {
     const beltHeight = skeleton.hipCentre.y + 0.09;
     const gear = createGearModel(model.outlineAt(beltHeight), beltHeight, skeleton.rest('pelvis'));
     model.attach('pelvis', gear.group);
-    return new PlayerAvatar(character, { model, material, uniforms, textures, gear }, surroundings);
+    const knives = createKnifeModels(skeleton);
+    model.attach('left_hand', knives.knives[0]);
+    model.attach('right_hand', knives.knives[1]);
+    return new PlayerAvatar(character, { model, material, uniforms, textures, gear, knives }, surroundings);
   }
 
   get object(): Object3D {
@@ -248,8 +258,9 @@ export class PlayerAvatar {
   }
 
   dispose(): void {
-    const { model, material, textures, gear } = this.parts;
+    const { model, material, textures, gear, knives } = this.parts;
     gear.dispose();
+    knives.dispose();
     model.root.removeFromParent();
     model.dispose();
     material.dispose();

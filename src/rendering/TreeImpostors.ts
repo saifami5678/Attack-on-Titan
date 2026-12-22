@@ -33,6 +33,7 @@ import {
   SUNLIGHT_FUNCTIONS,
   type WorldUniforms,
 } from './WorldShading';
+import { viewRoom } from './ViewMargin';
 import type { WallHorizon } from './WallHorizon';
 
 /** Views around each tree, and views from level to steeply above. */
@@ -193,6 +194,7 @@ export class TreeImpostors {
   private readonly frustum = new Frustum();
   private readonly viewProjection = new Matrix4();
   private readonly nearest = new Vector3();
+  private readonly bounds = new Sphere();
   private ready = false;
 
   constructor(
@@ -347,8 +349,11 @@ export class TreeImpostors {
     this.frustum.setFromProjectionMatrix(this.viewProjection);
     const reach = this.preset.treeDistance;
     for (const { mesh, sphere, count, flatRadius, top } of this.chunks) {
-      const distance = Math.max(0, this.nearest.copy(sphere.center).distanceTo(viewer) - sphere.radius);
-      mesh.visible = distance < reach && this.frustum.intersectsSphere(sphere);
+      const away = this.nearest.copy(sphere.center).distanceTo(viewer);
+      const distance = Math.max(0, away - sphere.radius);
+      this.bounds.center.copy(sphere.center);
+      this.bounds.radius = sphere.radius + viewRoom(away);
+      mesh.visible = distance < reach && this.frustum.intersectsSphere(this.bounds);
       if (mesh.visible && horizon.hides(sphere.center.x, sphere.center.z, flatRadius, top)) mesh.visible = false;
       if (!mesh.visible) continue;
       const t = Math.min(1, Math.max(0, (distance / reach - 0.3) / 0.55));

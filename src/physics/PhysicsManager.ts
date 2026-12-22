@@ -177,8 +177,26 @@ export class PhysicsManager {
   step(seconds: number): void {
     if (!this.changed) return;
     this.changed = false;
-    this.world.timestep = seconds;
-    this.world.step();
+    const world = this.world;
+    world.timestep = seconds;
+    // The same as world.step(), without World.mapNewSoftBodies afterwards: that looks at every
+    // one of the thousands of colliders, twice, for pieces that soft bodies tear off. There are
+    // no soft bodies here, and colliders made and removed through Rapier's own calls are known
+    // to it already. With townspeople moving nearby, it took nearly half of the processor's
+    // time at the market square.
+    world.physicsPipeline.step(
+      world.gravity,
+      world.integrationParameters,
+      world.islands,
+      world.broadPhase,
+      world.narrowPhase,
+      world.bodies,
+      world.colliders,
+      world.softBodies,
+      world.impulseJoints,
+      world.multibodyJoints,
+      world.ccdSolver,
+    );
   }
 
   /** @param accepts leaves out the kinds of things for which it returns false */

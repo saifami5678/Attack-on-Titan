@@ -6,6 +6,7 @@ import type { PhysicsManager } from '../physics/PhysicsManager';
 import type { QualityPreset } from '../rendering/QualityPresets';
 import type { WorldManager } from '../world/WorldManager';
 import { FollowCamera } from './FollowCamera';
+import type { Knives } from './Knives';
 import { PlayerAvatar } from './PlayerAvatar';
 import type { PlayerController } from './PlayerController';
 
@@ -47,6 +48,7 @@ export class Embodiment {
   private physics: PhysicsManager | null = null;
   private player: PlayerController | null = null;
   private readonly camera = new FollowCamera();
+  private knives: Knives | null = null;
 
   constructor(
     private readonly world: WorldManager,
@@ -68,9 +70,16 @@ export class Embodiment {
       next.object.visible = old.object.visible;
       old.dispose();
     }
+    next.knives = this.knives;
     this.avatar = next;
     this.preset = preset;
     this.world.scene.add(next.object);
+  }
+
+  /** Puts knives in the hands of whoever is played. */
+  arm(knives: Knives | null): void {
+    this.knives = knives;
+    if (this.avatar) this.avatar.knives = knives;
   }
 
   /** Starts in a new world. */

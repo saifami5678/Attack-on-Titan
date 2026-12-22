@@ -3,6 +3,9 @@ import {
   CLIP,
   CLIP_FRAMES,
   CLIP_SECONDS,
+  FALL_BODY,
+  FALL_KNEES,
+  FALL_LYING,
   REACH_LOWEST,
   ROWS_PER_CLIP,
   ROWS_PER_FIGURE,
@@ -69,8 +72,21 @@ const PLANS: Readonly<Record<BodyKind, readonly ClipPlan[]>> = {
     { clip: TITAN_CLIP.walk, speed: TITAN_WALKING_SPEED, seconds: 1 },
     { clip: TITAN_CLIP.stand, speed: null, seconds: TITAN_CLIP_SECONDS[TITAN_CLIP.stand] },
     { clip: TITAN_CLIP.reach, speed: null, seconds: TITAN_CLIP_SECONDS[TITAN_CLIP.reach] },
+    { clip: TITAN_CLIP.fall, speed: null, seconds: TITAN_CLIP_SECONDS[TITAN_CLIP.fall] },
   ],
 };
+
+/**
+ * How far a reaching Titan is bent down, 0 to 1, at a share of its reaching movement. Its
+ * hips then lean forwards REACH_PELVIS and its chest REACH_CHEST more, and the hips sink
+ * REACH_SINK (for a figure whose eyes are 1.63 m above the ground).
+ */
+export function reachBend(time: number): number {
+  return smoothstep(0.04, REACH_LOWEST, time) * (1 - smoothstep(0.6, 0.97, time));
+}
+export const REACH_PELVIS = 22 * DEGREES;
+export const REACH_CHEST = 32 * DEGREES;
+export const REACH_SINK = 0.3;
 
 export function rowsPerFigure(kind: BodyKind): number {
   return kind === 'titan' ? ROWS_PER_TITAN : ROWS_PER_FIGURE;
@@ -410,11 +426,11 @@ function shapeTitan(pose: HumanPose, clip: number, time: number, figure: FigureB
     pose.head.roll += 8 * DEGREES * wave(time, 1, 0.6);
     pose.head.yaw += 12 * DEGREES * wave(time, 1, 0.35);
   } else if (clip === TITAN_CLIP.reach) {
-    const down = smoothstep(0.04, REACH_LOWEST, time) * (1 - smoothstep(0.6, 0.97, time));
-    pose.pelvis.pitch += 22 * DEGREES * down;
-    pose.chest.pitch += 32 * DEGREES * down;
+    const down = reachBend(time);
+    pose.pelvis.pitch += REACH_PELVIS * down;
+    pose.chest.pitch += REACH_CHEST * down;
     pose.head.pitch += -16 * DEGREES * down;
-    pose.hips.y -= 0.3 * size * down;
+    pose.hips.y -= REACH_SINK * size * down;
     const hanging = new Vector3(-0.2, 0.78, 0.12);
     const lowest = new Vector3(REACH_HAND.x, REACH_HAND.y, REACH_HAND.z);
     const target = hanging.lerp(lowest, down).multiplyScalar(size);
@@ -423,7 +439,62 @@ function shapeTitan(pose: HumanPose, clip: number, time: number, figure: FigureB
     arm.fist = 0.15 + 0.15 * down;
     arm.palmHold = 0;
     arm.wrist = 0;
+  } else if (clip === TITAN_CLIP.fall) {
+    shapeFall(pose, time, size);
   }
+}
+
+/**
+ * A defeated Titan: the knees give way and it sinks onto them, slumped, then it tips forwards
+ * and comes to lie on its front, the face turned aside. No more than a body going limp.
+ * The pelvis, chest and head each turn from upright, not from the bone they hang on.
+ */
+function shapeFall(pose: HumanPose, time: number, size: number): void {
+  const t = Math.min(time, FALL_LYING);
+  const knees = smoothstep(0, FALL_KNEES, t);
+  const over = smoothstep(FALL_KNEES + 0.06, FALL_BODY, t);
+  const blend = (now: number, kneeling: number, lying: number): number => now + (kneeling - now) * knees + (lying - kneeling) * over;
+  // Kneeling, the thighs stand upright on the knees; then the hips go forwards over the knees,
+  // which stay where they are, and the legs come to lie stretched out behind.
+  pose.hips.y = blend(pose.hips.y, 0.5 * size, 0.15 * size);
+  pose.hips.z = blend(pose.hips.z, 0, 0.42 * size);
+  pose.legs.forEach((leg, i) => {
+    const side = i === 0 ? 1 : -1;
+    // The tops of the feet come to lie on the ground behind; while they turn, the ankles lift
+    // a little so that the toes stay above it.
+    const kneel = new Vector3(side * 0.13 * size, 0.08 * size, -0.4 * size);
+    const stretched = new Vector3(side * 0.17 * size, 0.07 * size, -0.47 * size);
+    leg.ankle.lerp(kneel, knees).lerp(stretched, over);
+    leg.ankle.y += 0.09 * size * Math.sin(Math.PI * knees);
+    leg.footPitch = -150 * DEGREES * knees;
+    leg.toeBend = 0;
+    leg.kneeOut = 0.15 * knees;
+  });
+  // Slumped on the knees, then flat on the front, the chest a little lower than the hips.
+  pose.pelvis.pitch = blend(pose.pelvis.pitch, 10 * DEGREES, 82 * DEGREES);
+  pose.chest.pitch = blend(pose.chest.pitch, 34 * DEGREES, 96 * DEGREES);
+  pose.chest.roll = blend(pose.chest.roll, 0, 7 * DEGREES);
+  pose.pelvis.roll = blend(pose.pelvis.roll, 0, 3 * DEGREES);
+  // The head hangs forwards, then rests on one cheek: turned about the neck, then tipped over.
+  const tipped = blend(-pose.head.pitch, 52 * DEGREES, 92 * DEGREES);
+  const turned = 70 * DEGREES * over;
+  const head = new Euler().setFromQuaternion(
+    new Quaternion()
+      .setFromAxisAngle(new Vector3(1, 0, 0), tipped)
+      .multiply(new Quaternion().setFromAxisAngle(new Vector3(0, 1, 0), turned)),
+    'YXZ',
+  );
+  pose.head.pitch = -head.x;
+  pose.head.yaw = head.y;
+  pose.head.roll = head.z;
+  pose.arms.forEach((arm, i) => {
+    const side = i === 0 ? 1 : -1;
+    // Hanging limp while kneeling; lying, along the body and a little out from it.
+    setArm(arm, side, (4 - 10 * over) * DEGREES, (6 + 24 * over) * DEGREES, (12 + 14 * over) * DEGREES, 0);
+    arm.fist = 0.2;
+    arm.palmHold = 0;
+    arm.wrist = 0;
+  });
 }
 
 /** Changes the walking or standing pose that HumanMotion calculated into talking, working and so on. */

@@ -18,14 +18,27 @@ export const CLIP_SECONDS: Readonly<Record<Clip, number>> = { 0: 1, 1: 8, 2: 6.4
 export const WALKING_SPEED = 1.3;
 export const RUNNING_SPEED = 3.4;
 
-/** The movements of a Titan. Reaching bends down for something on the ground and comes back up. */
-export const TITAN_CLIP = { walk: 0, stand: 1, reach: 2 } as const;
+/**
+ * The movements of a Titan. Reaching bends down for something on the ground and comes back
+ * up. Falling sinks to the knees and then forwards onto the ground, where it stays: unlike
+ * the others it is no round, and is never played past FALL_LAST.
+ */
+export const TITAN_CLIP = { walk: 0, stand: 1, reach: 2, fall: 3 } as const;
 export type TitanClip = (typeof TITAN_CLIP)[keyof typeof TITAN_CLIP];
-export const TITAN_CLIP_COUNT = 3;
+export const TITAN_CLIP_COUNT = 4;
 export const ROWS_PER_TITAN = ROWS_PER_CLIP * TITAN_CLIP_COUNT;
-export const TITAN_CLIP_SECONDS: Readonly<Record<TitanClip, number>> = { 0: 1, 1: 9, 2: 3.2 };
+export const TITAN_CLIP_SECONDS: Readonly<Record<TitanClip, number>> = { 0: 1, 1: 9, 2: 3.2, 3: 2.2 };
 /** Share of the reaching movement after which the hand is lowest. */
 export const REACH_LOWEST = 0.45;
+/**
+ * The last picture of a round repeats the first, so that a round closes. Falling must stop
+ * one picture earlier, lying on the ground; it lies still from FALL_LYING on.
+ */
+export const FALL_LAST = (CLIP_FRAMES - 1) / CLIP_FRAMES;
+export const FALL_LYING = 0.85;
+/** Shares of falling at which the knees, and then the body, come down on the ground. */
+export const FALL_KNEES = 0.3;
+export const FALL_BODY = 0.72;
 /**
  * Speed of a Titan's walk as calculated, at the size of a person: slow and heavy. A Titan
  * of size s walks at this speed times the square root of s, as a big animal would.

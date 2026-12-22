@@ -3,7 +3,7 @@ import { Vector3 } from 'three';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { DEFAULT_SETTINGS } from '../../src/core/Configuration';
 import { PhysicsManager, initialisePhysics } from '../../src/physics/PhysicsManager';
-import { GrappleGear, LET_GO, REEL_HEIGHT, WIRE_LENGTH, type GearControls } from '../../src/player/GrappleGear';
+import { GrappleGear, LET_GO, REEL_HEIGHT, WIRE_LENGTH, type Carrier, type GearControls } from '../../src/player/GrappleGear';
 import { createHookSearch } from '../../src/player/HookSearch';
 import { PlayerController, type MoveIntent } from '../../src/player/PlayerController';
 
@@ -29,13 +29,29 @@ interface Yard {
   eye(): Vector3;
 }
 
+/** An upright pillar 2 m wide and 15 m high that walks about, as a Titan does, and takes hooks along. */
+class Walker implements Carrier {
+  holds = true;
+  constructor(
+    public x: number,
+    public z: number,
+  ) {}
+
+  hold(point: Readonly<Vector3>): { where(out: Vector3): Vector3 } {
+    const dx = point.x - this.x;
+    const dz = point.z - this.z;
+    const { y } = point;
+    return { where: (out) => out.set(this.x + dx, y, this.z + dz) };
+  }
+}
+
 /**
  * Flat ground with the wall and the tower on it, and a player wearing the gear.
- * @param smooth a smooth pillar that hooks cannot hold on, like a Titan
+ * @param walker something that moves about, as a Titan does
  */
 function createYard(
   start: Vector3,
-  options: { inside?: boolean; smooth?: { x: number; z: number }; parapet?: 'plain' | 'on brackets'; leaning?: boolean } = {},
+  options: { inside?: boolean; walker?: Walker; parapet?: 'plain' | 'on brackets'; leaning?: boolean } = {},
 ): Yard {
   const physics = new PhysicsManager();
   physics.addStatic(RAPIER.ColliderDesc.cuboid(500, 5, 500).setTranslation(0, FLOOR - 5, 0), 'ground');
@@ -70,18 +86,18 @@ function createYard(
   }
   const player = new PlayerController(physics, start);
   physics.step(STEP);
-  const { smooth } = options;
+  const { walker } = options;
   const search = createHookSearch(() => ({
     physics,
     body: player.bodyCollider,
-    smoothOnRay: smooth
-      ? (origin, direction, reach) => {
-          // An upright pillar 2 m wide and 15 m high.
+    carrierOnRay: walker
+      ? (origin: Vector3, direction: Vector3, reach: number) => {
+          if (!walker.holds) return null;
           const flat = Math.hypot(direction.x, direction.z);
-          const along = ((smooth.x - origin.x) * direction.x + (smooth.z - origin.z) * direction.z) / (flat * flat);
-          const miss = Math.hypot(origin.x + direction.x * along - smooth.x, origin.z + direction.z * along - smooth.z);
-          const y = origin.y + direction.y * along - FLOOR;
-          return along > 0 && along < reach && miss < 1 && y > 0 && y < 15 ? { distance: along - 1 } : null;
+          const along = ((walker.x - origin.x) * direction.x + (walker.z - origin.z) * direction.z) / (flat * flat);
+          const miss = Math.hypot(origin.x + direction.x * along - walker.x, origin.z + direction.z * along - walker.z);
+          const y = origin.y + direction.y * (along - 1) - FLOOR;
+          return along > 1 && along - 1 < reach && miss < 1 && y > 0 && y < 15 ? { distance: along - 1, carrier: walker } : null;
         }
       : undefined,
   }));
@@ -151,19 +167,37 @@ describe('the grapple gear', () => {
     expect(aim.distance).toBe(WIRE_LENGTH);
   });
 
-  it('slips off a smooth body, such as a Titan', () => {
-    const yard = createYard(new Vector3(0, FLOOR + 0.05, 0), { smooth: { x: 0, z: -20 } });
+  it('holds on something that walks about, such as a Titan, goes along with it, and lets go once it falls', () => {
+    const walker = new Walker(0, -20);
+    const yard = createYard(new Vector3(0, FLOOR + 0.05, 0), { walker });
     run(yard, 0.3, LET_GO, new Vector3(0, 0, -1));
-    const look = lookAt(yard, 0, FLOOR + 8, WALL.face);
+    const look = lookAt(yard, 0, FLOOR + 12, WALL.face);
     const aim = yard.gear.aim(yard.eye(), look, yard.player.position);
-    expect(aim.reaches).toBe(true);
-    expect(aim.grips).toBe(false);
-    expect(aim.distance).toBeLessThan(21);
+    expect(aim.reaches && aim.grips).toBe(true);
+    expect(aim.carrier).toBe(walker);
+    expect(aim.distance).toBeLessThan(25);
     const [hook] = yard.gear.hooks;
-    let held = false;
-    run(yard, 0.5, LEFT, look, STILL, () => (held ||= hook.state === 'holding'));
-    expect(held).toBe(false);
-    expect(yard.player.position.y).toBeLessThan(FLOOR + 0.1);
+    run(yard, 0.4, LEFT, look);
+    expect(hook.state).toBe('holding');
+    const bite = hook.target.clone();
+    // It walks east at 3 m/s; the hook goes with it, and the wire pulls the wearer up and along.
+    let highest = 0;
+    run(yard, 3, { ...LEFT, reel: true }, look, STILL, () => {
+      walker.x += 3 * STEP;
+      highest = Math.max(highest, yard.player.position.y - FLOOR);
+      expect(hook.state).toBe('holding');
+    });
+    // The hook moves at the gear's step, before the walker takes its next one.
+    expect(Math.abs(hook.target.x - bite.x - walker.x)).toBeLessThan(3 * STEP + 1e-9);
+    expect(hook.target.y).toBeCloseTo(bite.y, 5);
+    expect(highest).toBeGreaterThan(5);
+    expect(yard.player.position.x).toBeGreaterThan(3);
+    // It falls: the hook comes free, and the wearer drops.
+    walker.holds = false;
+    run(yard, 0.1, { ...LEFT, reel: true }, look);
+    expect(hook.state === 'returning' || hook.state === 'stowed').toBe(true);
+    expect(hook.carrier).toBeNull();
+    expect(yard.gear.holding).toBe(false);
   });
 
   it('pulls the wearer up a wall 30 m high and over its edge onto the top', () => {

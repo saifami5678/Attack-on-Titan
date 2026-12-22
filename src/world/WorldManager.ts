@@ -279,7 +279,11 @@ export class WorldManager implements SimulationSystem {
   /** Plans where Titans can walk in this world, and puts the Titans of the day in the land. */
   private async releaseTitans(data: WorldData, folk: Townsfolk, preset: QualityPreset): Promise<void> {
     const land = new TitanLand(data, data.plan);
-    const figures = folk.shapes.map(({ name, height, eyes }, index) => ({ name, height, eyes: eyes.y, stride: folk.strides[index] }));
+    const figures = folk.shapes.map(({ name, height, eyes, bones }, index) => {
+      const neck = bones.find((bone) => bone.name === 'neck');
+      if (!neck) throw new Error(`The Titan figure ${name} has no neck bone`);
+      return { name, height, eyes: eyes.y, stride: folk.strides[index], neck: { y: neck.at.y, z: neck.at.z } };
+    });
     const titans = new TitanSystem(land, figures, this.clock, data.seed);
     const people = this.townspeople;
     if (people) {

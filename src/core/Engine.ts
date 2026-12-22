@@ -8,6 +8,7 @@ import type { Medium } from '../people/HumanMotion';
 import { Embodiment, type Look } from '../player/Embodiment';
 import { GrappleGear, LET_GO, type GearControls, type HookState } from '../player/GrappleGear';
 import { createHookSearch, type HookSurroundings } from '../player/HookSearch';
+import { BLADE_REACH, Knives } from '../player/Knives';
 import { findLandingSpot } from '../player/LandingSpot';
 import { ObserverController } from '../player/ObserverController';
 import { PlayerController, type MoveIntent } from '../player/PlayerController';
@@ -120,6 +121,8 @@ const ABOVE_WATER = 0.35;
 const CATCH = { dark: 1.2, move: 1.4, wake: 2.2, light: 4.2 };
 /** Seconds between checks of what a hook fired now would meet, for the mark in the middle of the view. */
 const AIM_SECONDS = 0.1;
+/** Height of the shoulders above the feet, where a slash starts. */
+const SHOULDERS = 1.4;
 /** Degrees that the view widens at the highest speeds of the gear, so that speed is felt. */
 const FLIGHT_WIDENING = 9;
 
@@ -149,6 +152,7 @@ export class Engine {
   private player: PlayerController | null = null;
   /** The player's grapple gear, and its wires as drawn. */
   private gear: GrappleGear | null = null;
+  private knives: Knives | null = null;
   private readonly wires = new GearDrawing();
   private readonly reels = [new Vector3(), new Vector3()];
   private sinceAim = AIM_SECONDS;
@@ -268,6 +272,8 @@ export class Engine {
 
       const start = this.world.findStartingPlace();
       this.player = new PlayerController(this.physics, start.position);
+      // Titans are not in the physics world, but nobody goes through them.
+      this.player.fend = (centres, radius, velocity, seconds) => this.world.titans?.fend(centres, radius, velocity, seconds);
       this.gear = new GrappleGear(
         createHookSearch(() => this.hookSurroundings),
         (x, z) => this.world.isInsideWalls(x, z),
@@ -275,6 +281,13 @@ export class Engine {
       this.gear.onShot = ({ head }) => this.sound.hookShot(head.x, head.y, head.z);
       this.gear.onBite = ({ target, grips }) =>
         this.sound.hookBite(target.x, target.y, target.z, grips, target.distanceTo(this.eye));
+      this.knives = new Knives();
+      this.knives.onSwing = () => {
+        const feet = this.player?.position;
+        if (feet) this.sound.knife('swish', feet.x, feet.y + SHOULDERS, feet.z);
+      };
+      this.knives.onStrike = () => this.strike();
+      this.body.arm(this.knives);
       const { population } = this.world;
       if (population) {
         population.player = this.player.position;
@@ -284,6 +297,9 @@ export class Engine {
       if (titans) {
         titans.onCatch = () => this.caught();
         titans.onFootstep = (titan, distance) => this.sound.titanStep(titan.x, titan.y, titan.z, titan.height, distance);
+        // A falling Titan's knees, then its body, hit the ground: heavier than any step.
+        titans.onFall = (titan, distance, part) =>
+          this.sound.titanStep(titan.x, titan.y, titan.z, titan.height * (part === 'knees' ? 1.4 : 1.8), distance);
       }
       this.caughtSeconds = -1;
       this.trunks.update(start.position.x, start.position.z);
@@ -384,6 +400,7 @@ export class Engine {
     physics.step(1 / 60);
     player.teleport(physics.findRoom(spot, player.bodyCollider));
     this.gear?.stow();
+    this.knives?.stop();
     this.body.moved(this.rig.yaw);
     this.setMode('play');
   }
@@ -518,7 +535,31 @@ export class Engine {
       case 'inspect':
         if (this.currentMode === 'observe') this.inspect();
         break;
+      case 'slash':
+        if (this.currentMode === 'play' && this.caughtSeconds < 0) this.knives?.slash();
+        break;
     }
+  }
+
+  /**
+   * The blade of a knife passes in front of the player, the way the view looks: it cuts the
+   * back of a Titan's neck there, or glances off its body.
+   */
+  private strike(): void {
+    const { player } = this;
+    const { titans } = this.world;
+    if (!player || !titans) return;
+    const feet = player.position;
+    const wielder = { x: feet.x, y: feet.y + SHOULDERS, z: feet.z };
+    const look = this.rig.forward;
+    const blade = { x: wielder.x + look.x * BLADE_REACH, y: wielder.y + look.y * BLADE_REACH, z: wielder.z + look.z * BLADE_REACH };
+    const cut = titans.cut(blade, wielder);
+    if (!cut) return;
+    this.sound.knife(cut.neck ? 'cut' : 'glance', blade.x, blade.y, blade.z);
+    const { titan } = cut;
+    if (cut.felled) this.events.emit('notice', 'The Titan falls.');
+    else if (cut.neck) this.events.emit('notice', `A cut to the back of the neck: ${titan.cuts} of ${titan.cutsNeeded}`);
+    else this.events.emit('notice', 'The blade glances off. Only the back of the neck counts.');
   }
 
   /** Reports what the observer is pointing at. */
@@ -545,7 +586,10 @@ export class Engine {
       physics,
       body: player?.bodyCollider,
       treeOnRay: (origin, direction, reach) => world.treeOnRay(origin, direction, reach),
-      smoothOnRay: (origin, direction, reach) => world.titans?.firstOnRay(origin, direction, reach) ?? null,
+      carrierOnRay: (origin, direction, reach) => {
+        const seen = world.titans?.firstOnRay(origin, direction, reach, true);
+        return seen ? { distance: seen.distance, carrier: seen.titan } : null;
+      },
     };
   }
 
@@ -575,6 +619,7 @@ export class Engine {
         }
       : LET_GO;
     this.gear?.step(seconds, controls, this.eye, this.rig.forward, this.player);
+    this.knives?.step(seconds);
     // Left alone, the body stays behind and keeps standing or floating by itself.
     const intent: MoveIntent =
       this.currentMode === 'play' && this.caughtSeconds < 0
@@ -784,6 +829,7 @@ export class Engine {
     this.trunks?.update(place.position.x, place.position.z);
     player.teleport(physics.findRoom(place.position, player.bodyCollider));
     this.gear?.stow();
+    this.knives?.stop();
     this.gear?.refill();
     this.rig.yaw = place.yaw;
     this.rig.pitch = 0;

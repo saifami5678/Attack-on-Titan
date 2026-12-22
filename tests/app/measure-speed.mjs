@@ -23,7 +23,7 @@ const wait = (milliseconds) => page.waitForTimeout(milliseconds);
 
 console.log(`Graphics: ${quality}, ${seconds} s per place, ${rounds} round(s)`);
 await page.evaluate(
-  (level) => window.titanWorld.configuration.update({ quality: level, automaticSharpness: false, frameLimit: 60, showDebugPanel: false }),
+  (level) => window.titanWorld.configuration.update({ quality: level, automaticSharpness: false, renderScale: null, frameLimit: 60, showDebugPanel: false }),
   quality,
 );
 await page.waitForFunction(
@@ -59,15 +59,23 @@ const places = await page.evaluate(() => {
 
 /** Puts the player at a place, looking at something, and lets it settle. */
 async function visit(place) {
-  await page.evaluate(({ at, look }) => {
+  await page.evaluate(({ at }) => {
     const { engine } = window.titanWorld;
     const Vector = engine.eye.constructor;
     const ground = engine.world.heightAt(at.x, at.z);
     if (engine.mode !== 'observe') engine.setMode('observe');
     engine.observer.teleport(new Vector(at.x + 1, ground + 3, at.z + 1));
-    engine.rig.yaw = Math.atan2(-(at.x - engine.eye.x), -(at.z - engine.eye.z));
     engine.rig.pitch = -0.9;
+  }, place);
+  // The eyes move to the observer only when the next picture is drawn, and the body lands
+  // where the eyes look.
+  await page.waitForFunction(({ at }) => Math.hypot(window.titanWorld.engine.eye.x - at.x - 1, window.titanWorld.engine.eye.z - at.z - 1) < 0.5, place);
+  await page.evaluate(({ at, look }) => {
+    const { engine } = window.titanWorld;
+    const ground = engine.world.heightAt(at.x, at.z);
     engine.becomePlayer();
+    const reached = Math.hypot(engine.player.position.x - at.x, engine.player.position.z - at.z);
+    if (reached > 6) throw new Error(`The body landed ${reached.toFixed(0)} m from the place to measure`);
     const lookGround = engine.world.heightAt(look.x, look.z);
     engine.rig.yaw = Math.atan2(-(look.x - at.x), -(look.z - at.z));
     engine.rig.pitch = Math.atan2(lookGround + 10 - (ground + 1.6), Math.hypot(look.x - at.x, look.z - at.z));

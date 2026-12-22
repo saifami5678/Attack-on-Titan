@@ -634,14 +634,16 @@ await check('a townsperson can be inspected, and the others walk on', async () =
 
 console.log('\nTitans');
 /**
- * The Titan nearest to the observer that is fully there and stands in the open, where no tree
- * hides it from in front and the ground before it is open to it; else simply the nearest.
- * Titans walk on real seconds, so where they are differs from one run to the next.
+ * The Titan nearest to the observer that is fully there and stands in the open, where no tree,
+ * wall or hill hides it from in front and the ground before and behind it is open, outside the
+ * walls; else simply the nearest. A Titan staring at the great wall does not count: the places
+ * in front of it are in the town, behind the wall. Titans walk on real seconds, so where they
+ * are differs from one run to the next.
  */
 const nearestTitan = () =>
   page.evaluate(() => {
     const { engine } = window.titanWorld;
-    const { eye, world } = engine;
+    const { eye, world, physics } = engine;
     const { land } = world.titans;
     const Vector = eye.constructor;
     const away = (t) => Math.hypot(t.x - eye.x, t.z - eye.z);
@@ -649,7 +651,9 @@ const nearestTitan = () =>
     const unhidden = (from, to) => {
       const direction = new Vector(to.x - from.x, to.y - from.y, to.z - from.z);
       const length = direction.length();
-      return world.treeOnRay(new Vector(from.x, from.y, from.z), direction.normalize(), length) === null;
+      const start = new Vector(from.x, from.y, from.z);
+      direction.normalize();
+      return world.treeOnRay(start, direction, length) === null && physics.castRay(start, direction, length) === null;
     };
     // The places that the checks below look from and stand at.
     const inTheOpen = (t) => {
@@ -662,7 +666,9 @@ const nearestTitan = () =>
       const view = ahead(2.2 * t.height + 8, 0);
       view.y = Math.max(view.y, t.y + 0.6 * t.height);
       const spot = ahead(16, 3);
-      return land.canopyAt(t.x, t.z) < 0.15 && land.canopyAt(spot.x, spot.z) < 0.15 && land.isOpen(spot.x, spot.z) && unhidden(view, chest) && unhidden(spot, chest);
+      const behind = ahead(-(12 + 0.3 * t.height), 0);
+      const open = (p) => land.canopyAt(p.x, p.z) < 0.15 && land.isOpen(p.x, p.z) && !land.wall.isInside(p.x, p.z);
+      return land.canopyAt(t.x, t.z) < 0.15 && open(spot) && open(behind) && !land.wall.isInside(view.x, view.z) && unhidden(view, chest) && unhidden(spot, chest);
     };
     const titan = active.find(inTheOpen) ?? active[0];
     return titan && { id: titan.id, x: titan.x, y: titan.y, z: titan.z, height: titan.height, yaw: titan.yaw, count: active.length, open: inTheOpen(titan) };
@@ -674,33 +680,37 @@ await check('Titans roam outside the walls, and one can be seen and inspected', 
   expect(titan.count >= 10 && titan.count <= 20, `${titan.count} Titans are in the land`);
   // Hold the world still, then look at the Titan from in front of it.
   await page.evaluate(() => window.titanWorld.engine.clock.setPaused(true));
-  const away = 2.2 * titan.height + 8;
-  const eye = { x: titan.x - Math.sin(titan.yaw) * away, z: titan.z - Math.cos(titan.yaw) * away };
-  eye.y = Math.max(titan.y + 0.6 * titan.height, (await page.evaluate(({ x, z }) => window.titanWorld.engine.world.heightAt(x, z), eye)) + 2);
-  await fly(eye, { x: titan.x, y: titan.y + 0.55 * titan.height, z: titan.z });
-  await wait(1500);
-  await page.screenshot({ path: join(OUTPUT, 'titan.png') });
-  const { titans } = await app.status();
-  expect(titans.drawn > 0, 'no Titan is drawn');
-  await page.evaluate(() => window.titanWorld.engine.inspect());
-  await wait(400);
-  const text = (await page.locator('.inspection').innerText()).replace(/\s+/g, ' ');
-  expect(/Titan/.test(text), `the panel says: ${text}${titan.open ? '' : ' (no Titan stood in the open)'}`);
-  const outside = await page.evaluate(() => {
-    const { titans } = window.titanWorld.engine.world;
-    return titans.titans.filter((t) => t.active).every((t) => !titans.land.wall.isInside(t.x, t.z));
-  });
-  expect(outside, 'a Titan is inside the walls');
-  // How long the map of where Titans may walk takes to make here, while the world opens.
-  const landMs = await page.evaluate(() => {
-    const { world } = window.titanWorld.engine;
-    const Land = world.titans.land.constructor;
-    const started = performance.now();
-    new Land(world.data, world.plan);
-    return performance.now() - started;
-  });
-  await page.evaluate(() => window.titanWorld.engine.clock.setPaused(false));
-  return `${titan.count} Titans; ${titans.drawn} drawn; land map ${landMs.toFixed(0)} ms; ${text.slice(0, 60)}`;
+  try {
+    const away = 2.2 * titan.height + 8;
+    const eye = { x: titan.x - Math.sin(titan.yaw) * away, z: titan.z - Math.cos(titan.yaw) * away };
+    eye.y = Math.max(titan.y + 0.6 * titan.height, (await page.evaluate(({ x, z }) => window.titanWorld.engine.world.heightAt(x, z), eye)) + 2);
+    await fly(eye, { x: titan.x, y: titan.y + 0.55 * titan.height, z: titan.z });
+    await wait(1500);
+    await page.screenshot({ path: join(OUTPUT, 'titan.png') });
+    const { titans } = await app.status();
+    expect(titans.drawn > 0, `no Titan is drawn${titan.open ? '' : ' (no Titan stood in the open)'}`);
+    await page.evaluate(() => window.titanWorld.engine.inspect());
+    await wait(400);
+    const text = (await page.locator('.inspection').innerText()).replace(/\s+/g, ' ');
+    expect(/Titan/.test(text), `the panel says: ${text}${titan.open ? '' : ' (no Titan stood in the open)'}`);
+    const outside = await page.evaluate(() => {
+      const { titans } = window.titanWorld.engine.world;
+      return titans.titans.filter((t) => t.active).every((t) => !titans.land.wall.isInside(t.x, t.z));
+    });
+    expect(outside, 'a Titan is inside the walls');
+    // How long the map of where Titans may walk takes to make here, while the world opens.
+    const landMs = await page.evaluate(() => {
+      const { world } = window.titanWorld.engine;
+      const Land = world.titans.land.constructor;
+      const started = performance.now();
+      new Land(world.data, world.plan);
+      return performance.now() - started;
+    });
+    return `${titan.count} Titans; ${titans.drawn} drawn; land map ${landMs.toFixed(0)} ms; ${text.slice(0, 60)}${titan.open ? '' : ' (no Titan stood in the open)'}`;
+  } finally {
+    // Whatever happened, the world runs on for the checks after this one.
+    await page.evaluate(() => window.titanWorld.engine.clock.setPaused(false));
+  }
 });
 
 await check('a Titan catches a player who stands still; they wake up safe inside the walls', async () => {
@@ -845,6 +855,85 @@ await check('the gear is heard, and the mark shows when a hook would not reach',
   const { gear } = await app.status();
   expect(gear.aim === 'out of reach', `aiming at the sky, the mark says a hook ${gear.aim}`);
   return `${hookShots} hooks fired, ${hookBites} arrived`;
+});
+
+console.log('\nKnives');
+await check('the knives slash at F; behind a Titan, hooked to its neck, they cut it', async () => {
+  // A Titan in the open that stands still and pays the player no attention.
+  const titan = await nearestTitan();
+  expect(titan, 'there is no Titan in the land');
+  await page.evaluate((id) => {
+    const { titans } = window.titanWorld.engine.world;
+    titans.forget(10_000);
+    const t = titans.titans.find((candidate) => candidate.id === id);
+    Object.assign(t, { state: 'rest', timer: 10_000, speed: 0 });
+  }, titan.id);
+  const nape = () =>
+    page.evaluate((id) => {
+      const { titans } = window.titanWorld.engine.world;
+      return titans.napeOf(titans.titans.find((t) => t.id === id));
+    }, titan.id);
+  const cuts = () => page.evaluate((id) => window.titanWorld.engine.world.titans.titans.find((t) => t.id === id).cuts, titan.id);
+  // Behind it, on the ground.
+  const back = 12 + 0.3 * titan.height;
+  const spot = { x: titan.x + Math.sin(titan.yaw) * back, z: titan.z + Math.cos(titan.yaw) * back };
+  spot.y = await page.evaluate(({ x, z }) => window.titanWorld.engine.world.heightAt(x, z), spot);
+  await fly({ x: spot.x, y: spot.y + 5, z: spot.z }, spot);
+  await page.waitForFunction((s) => Math.hypot(window.titanWorld.engine.eye.x - s.x, window.titanWorld.engine.eye.z - s.z) < 1, spot);
+  await wait(500);
+  await page.evaluate(() => window.titanWorld.engine.becomePlayer());
+  await wait(1500);
+  expect((await app.status()).mode === 'play', 'the player was not placed behind the Titan');
+  // A slash in the air: heard, and nothing is cut.
+  try {
+    const heard = (await sound()).knifeSounds;
+    await page.keyboard.press('KeyF');
+    await wait(900);
+    expect((await sound()).knifeSounds > heard, 'no slash was heard');
+    expect((await cuts()) === 0, 'a slash in the air cut the Titan');
+    // A hook in the back of its neck, reeled in. Turning the view swings the camera round
+    // behind the player, which moves the eye, so it aims again until the mark says it holds.
+    let aim = '';
+    for (let attempt = 0; attempt < 6 && aim !== 'holds'; attempt += 1) {
+      await lookAt(await nape());
+      await wait(500);
+      aim = (await app.status()).gear.aim;
+    }
+    if (aim !== 'holds') await page.screenshot({ path: join(OUTPUT, 'knives-aim.png') });
+    expect(aim === 'holds', `aimed at the back of the neck, the mark says a hook ${aim}`);
+    await page.keyboard.down('KeyE');
+    await page.keyboard.down('Space');
+    let near = Infinity;
+    const started = Date.now();
+    while (Date.now() - started < 15_000) {
+      await wait(250);
+      const at = await nape();
+      await lookAt(at);
+      const { body } = await app.status();
+      near = Math.hypot(body.x - at.x, body.y + 1.4 - at.y, body.z - at.z);
+      if (near < 2.6) break;
+    }
+    await page.keyboard.up('Space');
+    expect(near < 2.6, `the hook brought the player no nearer than ${near.toFixed(1)} m to the back of the neck`);
+    expect((await app.status()).gear.right === 'holding', 'the hook let go of the Titan');
+    for (let i = 0; i < 3 && (await cuts()) === 0; i += 1) {
+      await lookAt(await nape());
+      await page.keyboard.press('KeyF');
+      await wait(900);
+    }
+    await page.keyboard.up('KeyE');
+    await page.screenshot({ path: join(OUTPUT, 'knives-cut.png') });
+    const notice = await page.evaluate(() => document.querySelector('.notice')?.textContent ?? '');
+    const made = await cuts();
+    expect(made >= 1, `no cut landed; the notice says: ${notice}`);
+    expect(/back of the neck|falls/.test(notice), `the notice says: ${notice}`);
+    return `a ${titan.height.toFixed(0)} m Titan; "${notice}"`;
+  } finally {
+    // Whatever happened, let go of the keys and let the Titans notice people again.
+    await page.keyboard.up('Space');
+    await page.keyboard.up('KeyE');
+    await page.evaluate(() => window.titanWorld.engine.world.titans.forget(0));
+  }
 });
 
 console.log('\nInterface');

@@ -104,6 +104,12 @@ export class PlayerController {
    * instead of slowing to a walk, until it lands.
    */
   private launched = false;
+  /**
+   * Keeps the body out of things that are not in the physics world, such as Titans: may change
+   * its velocity before each move. Gets three balls that make up the body.
+   */
+  fend: ((centres: readonly Vector3[], radius: number, velocity: Vector3, seconds: number) => void) | null = null;
+  private readonly balls = [new Vector3(), new Vector3(), new Vector3()];
 
   constructor(
     private readonly physics: PhysicsManager,
@@ -224,6 +230,13 @@ export class PlayerController {
       this.steer(seconds, intent, yaw, settings);
       if (this.isSwimming && waterLevel !== null) this.float(seconds, waterLevel);
       else this.jumpOrFall(seconds, settings);
+    }
+    if (this.fend) {
+      const [low, middle, high] = this.balls;
+      low.copy(this.feet).setY(this.feet.y + RADIUS);
+      middle.copy(this.feet).setY(this.feet.y + CENTRE);
+      high.copy(this.feet).setY(this.feet.y + HEIGHT - RADIUS);
+      this.fend(this.balls, RADIUS, this.velocity, seconds);
     }
     this.move(seconds);
   }

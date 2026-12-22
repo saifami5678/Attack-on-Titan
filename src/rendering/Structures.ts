@@ -1,13 +1,4 @@
-import {
-  Frustum,
-  Group,
-  Matrix4,
-  Mesh,
-  Quaternion,
-  Vector3,
-  type Camera,
-  type Material,
-} from 'three';
+import { Frustum, Group, Matrix4, Quaternion, Vector3, type Camera, type Material } from 'three';
 import { HOUSE_TYPES } from '../world/landscape/HouseTypes';
 import type { LandscapePlan } from '../world/landscape/Landscape';
 import { bridgeMatrix, buildBridgeShape } from '../world/structures/BridgeShape';
@@ -24,29 +15,25 @@ import type { QualityPreset } from './QualityPresets';
 import { createStructureMaterial, type StructureUniforms } from './StructureMaterial';
 import type { MaterialTextures } from './TerrainMaterial';
 import { TownClock } from './TownClock';
+import { MOVE_LIMIT, TURN_LIMIT } from './ViewMargin';
 import type { WallHorizon } from './WallHorizon';
 import type { WorldUniforms } from './WorldShading';
 
-/** Choose the shapes again when the camera has moved or turned more than this. */
-const MOVE_LIMIT = 0.8;
-const TURN_LIMIT = 0.9998;
-
-/** A one-of-a-kind building, with a simpler shape for further away. */
-interface Landmark {
-  near: Mesh;
-  far: Mesh;
-  centre: Vector3;
-  radius: number;
-}
+/** Street things this big (radius in metres) or smaller are drawn up to `propDistance`; bigger ones further. */
+const PROP_SIZE = 1.2;
+const PROP_REACH = 2.5;
 
 /** Draws everything that people built. */
 export class Structures {
   readonly group = new Group();
   private readonly own: StructureUniforms = { uLitWindows: { value: 0 } };
   private readonly material: Material;
+  /** The same, for things changing from one shape to another. */
+  private readonly fadingMaterial: Material;
   private readonly houses: InstancedParts;
   private readonly props: InstancedParts;
-  private readonly landmarks: Landmark[] = [];
+  /** The great wall and its towers, the bridge and the hall: one of a kind each. */
+  private readonly landmarks: InstancedParts;
   private readonly clock: TownClock;
   private readonly frustum = new Frustum();
   private readonly viewProjection = new Matrix4();
@@ -62,23 +49,44 @@ export class Structures {
     private readonly preset: QualityPreset,
   ) {
     this.material = createStructureMaterial(uniforms, textures, this.own, preset.richGround);
+    this.fadingMaterial = createStructureMaterial(uniforms, textures, this.own, preset.richGround, true);
     this.houses = this.createHouses(plan);
     this.props = this.createProps(plan, groundAt);
-    this.group.add(this.houses.group, this.props.group);
+    this.landmarks = this.createLandmarks(plan, groundAt);
+    this.group.add(this.houses.group, this.props.group, this.landmarks.group);
+    this.clock = new TownClock(placementMatrix(plan.townPlan.hall), this.material);
+    this.group.add(...this.clock.meshes);
+  }
 
+  /**
+   * Each landmark is its own kind with one copy. Its simpler shape still casts a shadow as
+   * long as that can fall into the picture, so that the wall's shadow never appears late.
+   */
+  private createLandmarks(plan: LandscapePlan, groundAt: GroundAt): InstancedParts {
+    const { landmarkDistance, shadowRange } = this.preset;
+    const kinds: PartKind[] = [];
+    const placed: PlacedPart[] = [];
+    const add = (matrix: Matrix4, build: (detailed: boolean) => ShapeBuilder): void => {
+      const far = build(false).build();
+      placed.push({ kind: kinds.length, matrix });
+      kinds.push({
+        levels: [
+          { geometry: build(true).build(), until: landmarkDistance, castsShadow: true },
+          { geometry: far, until: Math.max(landmarkDistance, shadowRange * 1.6), castsShadow: true },
+          { geometry: far, until: Infinity, castsShadow: false },
+        ],
+      });
+    };
     const { wall, hall } = plan.townPlan;
     for (const section of planSections(wall, plan.town, groundAt)) {
-      this.addLandmark(section.matrix, (detailed) => buildSectionShape(section, detailed));
+      add(section.matrix, (detailed) => buildSectionShape(section, detailed));
     }
     wall.corners.forEach(({ x, z }, corner) => {
-      const matrix = new Matrix4().makeTranslation(x, 0, z);
-      this.addLandmark(matrix, (detailed) => buildTowerShape(wall, corner, groundAt, detailed));
+      add(new Matrix4().makeTranslation(x, 0, z), (detailed) => buildTowerShape(wall, corner, groundAt, detailed));
     });
-    this.addLandmark(bridgeMatrix(plan.bridge), (detailed) => buildBridgeShape(plan.bridge, detailed));
-    const hallMatrix = placementMatrix(hall);
-    this.addLandmark(hallMatrix, buildHallShape);
-    this.clock = new TownClock(hallMatrix, this.material);
-    this.group.add(...this.clock.meshes);
+    add(bridgeMatrix(plan.bridge), (detailed) => buildBridgeShape(plan.bridge, detailed));
+    add(placementMatrix(hall), buildHallShape);
+    return new InstancedParts(kinds, placed, this.material, this.fadingMaterial);
   }
 
   private createHouses(plan: LandscapePlan): InstancedParts {
@@ -94,7 +102,7 @@ export class Structures {
       kind: house.type,
       matrix: placementMatrix(house),
     }));
-    return new InstancedParts(kinds, houses, this.material);
+    return new InstancedParts(kinds, houses, this.material, this.fadingMaterial);
   }
 
   private createProps(plan: LandscapePlan, groundAt: GroundAt): InstancedParts {
@@ -105,10 +113,15 @@ export class Structures {
         build(builder, detailed);
         return builder;
       };
+      const near = shape(true).build();
+      if (!near.boundingSphere) near.computeBoundingSphere();
+      // A market stall or a well is seen from further away than a barrel.
+      const size = near.boundingSphere?.radius ?? PROP_SIZE;
+      const reach = propDistance * Math.min(PROP_REACH, Math.max(1, size / PROP_SIZE));
       return {
         levels: [
-          { geometry: shape(true).build(), until: propDistance * 0.22, castsShadow: true },
-          { geometry: shape(false).build(), until: propDistance, castsShadow: false },
+          { geometry: near, until: reach * 0.22, castsShadow: true },
+          { geometry: shape(false).build(), until: reach, castsShadow: false },
         ],
       };
     });
@@ -116,26 +129,7 @@ export class Structures {
       kind: prop.kind,
       matrix: placementMatrix(prop),
     }));
-    return new InstancedParts(kinds, props, this.material);
-  }
-
-  private addLandmark(matrix: Matrix4, build: (detailed: boolean) => ShapeBuilder): void {
-    const create = (detailed: boolean): Mesh => {
-      const mesh = new Mesh(build(detailed).build(), this.material);
-      mesh.applyMatrix4(matrix);
-      mesh.matrixAutoUpdate = false;
-      mesh.updateMatrix();
-      mesh.castShadow = detailed;
-      mesh.receiveShadow = true;
-      mesh.renderOrder = -2;
-      this.group.add(mesh);
-      return mesh;
-    };
-    const near = create(true);
-    const far = create(false);
-    const sphere = near.geometry.boundingSphere;
-    if (!sphere) throw new Error('A building has no size');
-    this.landmarks.push({ near, far, centre: sphere.center.clone().applyMatrix4(matrix), radius: sphere.radius });
+    return new InstancedParts(kinds, props, this.material, this.fadingMaterial);
   }
 
   get counts(): { houses: number; props: number } {
@@ -168,22 +162,15 @@ export class Structures {
     this.frustum.setFromProjectionMatrix(this.viewProjection);
     this.houses.update(this.frustum, viewer, zoom, this.preset.shadowRange, horizon);
     this.props.update(this.frustum, viewer, zoom, this.preset.shadowRange * 0.3, horizon);
-    for (const { near, far, centre, radius } of this.landmarks) {
-      const distance = (centre.distanceTo(viewer) - radius) * zoom;
-      const isNear = distance < this.preset.landmarkDistance;
-      near.visible = isNear;
-      far.visible = !isNear;
-    }
+    this.landmarks.update(this.frustum, viewer, zoom, this.preset.shadowRange, horizon);
   }
 
   dispose(): void {
     this.houses.dispose();
     this.props.dispose();
+    this.landmarks.dispose();
     this.clock.dispose();
-    for (const { near, far } of this.landmarks) {
-      near.geometry.dispose();
-      far.geometry.dispose();
-    }
     this.material.dispose();
+    this.fadingMaterial.dispose();
   }
 }

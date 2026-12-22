@@ -1,7 +1,7 @@
 import { Vector3 } from 'three';
 import type RAPIER from '@dimforge/rapier3d-compat';
 import type { PhysicsManager, RayHit } from '../physics/PhysicsManager';
-import type { HookSearch, HookTarget } from './GrappleGear';
+import type { Carrier, HookSearch, HookTarget } from './GrappleGear';
 
 /**
  * A hook that bites a wall's face looks down for the top of that wall from these heights above
@@ -24,6 +24,8 @@ const DOWN = new Vector3(0, -1, 0);
 
 /** Finds something along a line that is not part of the physics world. */
 type RayTest = (origin: Vector3, direction: Vector3, reach: number) => { distance: number } | null;
+/** Finds something that moves along a line, such as a Titan. */
+type CarrierTest = (origin: Vector3, direction: Vector3, reach: number) => { distance: number; carrier: Carrier } | null;
 
 export interface HookSurroundings {
   physics: PhysicsManager;
@@ -31,13 +33,13 @@ export interface HookSurroundings {
   body?: RAPIER.Collider;
   /** Trees far from the player are not solid, so they are looked up separately. */
   treeOnRay?: RayTest;
-  /** Things a hook cannot hold on to, such as the smooth skin of a Titan. */
-  smoothOnRay?: RayTest;
+  /** Titans, which a hook bites and which take it along as they move. */
+  carrierOnRay?: CarrierTest;
 }
 
 /**
- * What the hooks of the grapple gear meet. They pass people by, hold on solid things and
- * trees, and slip off Titans.
+ * What the hooks of the grapple gear meet. They pass people by, and hold on solid things,
+ * trees and Titans.
  * @param surroundings what is there now, or null before the world exists
  */
 export function createHookSearch(surroundings: () => HookSurroundings | null): HookSearch {
@@ -48,8 +50,8 @@ export function createHookSearch(surroundings: () => HookSurroundings | null): H
     const hit = physics.castRay(origin, direction, reach, body, (thing) => thing !== 'person');
     const solid = hit?.distance ?? reach;
     const tree = here.treeOnRay?.(origin, direction, solid) ?? null;
-    const smooth = here.smoothOnRay?.(origin, direction, tree?.distance ?? solid) ?? null;
-    if (smooth) return { distance: smooth.distance, grips: false, ledge: null, front: 0, inwards: null };
+    const moving = here.carrierOnRay?.(origin, direction, tree?.distance ?? solid) ?? null;
+    if (moving) return { distance: moving.distance, grips: true, ledge: null, front: 0, inwards: null, carrier: moving.carrier };
     if (tree) return { distance: tree.distance, grips: true, ledge: null, front: 0, inwards: null };
     if (!hit) return null;
     const ledge = ledgeBy(hit, physics, body);

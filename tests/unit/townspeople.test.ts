@@ -1,8 +1,9 @@
 // @ts-expect-error The app itself runs in a browser, so the types of Node.js are not installed.
 import { readFileSync } from 'node:fs';
+import { Vector3 } from 'three';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { DEFAULT_SETTINGS } from '../../src/core/Configuration';
-import { CLIP, TITAN_WALKING_SPEED } from '../../src/people/Clips';
+import { CLIP, REACH_LOWEST, TITAN_CLIP, TITAN_WALKING_SPEED } from '../../src/people/Clips';
 import { Population } from '../../src/people/town/Population';
 import { FIGURES, dutyAt } from '../../src/people/town/Residents';
 import { planTownLife, type TownLife } from '../../src/people/town/TownLife';
@@ -14,8 +15,10 @@ import { TitanLand } from '../../src/titans/TitanLand';
 import {
   FEWEST_TITANS,
   FOLLOW_PACE,
+  KNIFE_REACH,
   MOST_TITANS,
   TitanSystem,
+  cutsToFell,
   type Titan,
   type TitanFigure,
 } from '../../src/titans/TitanSystem';
@@ -192,11 +195,14 @@ describe('a day in the town', () => {
 // ---- Titans ------------------------------------------------------------------------------
 
 interface TitanFile {
-  people: { name: string; height: number; eyes: number[] }[];
+  people: { name: string; height: number; eyes: number[]; bones: { name: string; at: number[] }[] }[];
 }
 const TITAN_FIGURES: TitanFigure[] = (
   JSON.parse(readFileSync('public/assets/models/titans/titans.json', 'utf8')) as TitanFile
-).people.map(({ name, height, eyes }) => ({ name, height, eyes: eyes[1], stride: 1.3 }));
+).people.map(({ name, height, eyes, bones }) => {
+  const neck = bones.find((bone) => bone.name === 'neck')!.at;
+  return { name, height, eyes: eyes[1], stride: 1.3, neck: { y: neck[1], z: neck[2] } };
+});
 
 /** The townspeople and the Titans of one world, connected as WorldManager does it. */
 function createLand(hour: number): { clock: SimulationClock; population: Population; titans: TitanSystem } {
@@ -452,5 +458,224 @@ describe('the Titans', () => {
     });
     console.info(`After 40 s of running the Titan was ${Math.hypot(player.x - titan.x, player.z - titan.z).toFixed(0)} m behind`);
     expect(caught).toBe(false);
+  });
+});
+
+describe('fighting a Titan', () => {
+  /** A Titan of the real world standing in an open meadow, with nobody else about. */
+  function meadowTitan(seed: number): { world: ReturnType<typeof createLand>; titan: Titan } {
+    const random = new SeededRandom(seed);
+    const place = titanLand.somewhere(random, (x, z) => titanLand.canopyAt(x, z) < 0.05 && titanLand.wall.outsideBy(x, z) > 300);
+    if (!place) throw new Error('No open meadow');
+    const world = createLand(11);
+    runFor(0.1, 0.1, world);
+    const titan = onlyOneTitan(world.titans, place, { x: place.x, z: place.z - 50 });
+    titan.state = 'rest';
+    titan.timer = 1000;
+    // Far enough away to watch it in peace.
+    Object.assign(world.titans.viewer, { x: place.x + 400, y: titan.y, z: place.z });
+    return { world, titan };
+  }
+
+  /** A point this far from the back of the neck, along the way it faces, turned by an angle about the upright. */
+  function fromNape(titans: TitanSystem, titan: Titan, distance: number, turn = 0): { x: number; y: number; z: number } {
+    const nape = titans.napeOf(titan);
+    const { facing } = nape;
+    const x = facing.x * Math.cos(turn) + facing.z * Math.sin(turn);
+    const z = -facing.x * Math.sin(turn) + facing.z * Math.cos(turn);
+    return { x: nape.x + x * distance, y: nape.y + facing.y * distance, z: nape.z + z * distance };
+  }
+
+  it('need more cuts the bigger they are', () => {
+    expect(cutsToFell(5)).toBe(3);
+    expect(cutsToFell(22)).toBe(6);
+    for (let height = 5; height < 22; height += 0.5) expect(cutsToFell(height + 0.5)).toBeGreaterThanOrEqual(cutsToFell(height));
+  });
+
+  it('are hurt only by a cut to the back of the neck, from behind and within reach', () => {
+    const { world, titan } = meadowTitan(21);
+    const { titans } = world;
+    const nape = titans.napeOf(titan);
+    // The back of the neck is high up, behind the middle of the body.
+    expect(nape.y - titan.y).toBeGreaterThan(0.8 * titan.height);
+    expect(nape.y - titan.y).toBeLessThan(0.92 * titan.height);
+    const behind = (nape.x - titan.x) * -Math.sin(titan.yaw) + (nape.z - titan.z) * -Math.cos(titan.yaw);
+    expect(behind).toBeLessThan(0);
+
+    const reach = KNIFE_REACH + 0.07 * titan.size;
+    // In front of the throat, beside the head or at the knees: the knife glances off.
+    const glances = [
+      fromNape(titans, titan, -(0.15 * titan.size + 0.6)),
+      fromNape(titans, titan, 0.9, Math.PI / 2 + 0.3),
+      { x: titan.x - Math.sin(titan.yaw) * titan.radius, y: titan.y + 0.3 * titan.height, z: titan.z - Math.cos(titan.yaw) * titan.radius },
+    ];
+    for (const point of glances) {
+      const cut = titans.cut(point);
+      expect(cut?.titan).toBe(titan);
+      expect(cut?.neck).toBe(false);
+    }
+    // Somebody in front of it slashing at its throat: that glances off too.
+    const throat = titans.cut(fromNape(titans, titan, -(0.15 * titan.size + 0.25)), fromNape(titans, titan, -(0.15 * titan.size + 1.2)));
+    expect(throat?.neck).toBe(false);
+    // Out of reach behind it, or far away: only air.
+    expect(titans.cut(fromNape(titans, titan, reach + 0.3))?.neck ?? false).toBe(false);
+    expect(titans.cut({ x: titan.x + 200, y: titan.y + 2, z: titan.z })).toBeNull();
+    expect(titan.cuts).toBe(0);
+    expect(titan.flinch).toBe(0);
+    // From behind, even a little to the side: a cut. Also a slash from close behind the neck
+    // whose blade passes the nape and ends inside the neck.
+    const strokes = [
+      [fromNape(titans, titan, -0.05), fromNape(titans, titan, 0.9)],
+      [fromNape(titans, titan, 0.5)],
+      [fromNape(titans, titan, reach - 0.2)],
+      [fromNape(titans, titan, 1, 0.8)],
+    ].slice(0, titan.cutsNeeded - 1);
+    for (const [blade, wielder] of strokes) {
+      runFor(2, 1 / 30, world);
+      const cut = titans.cut(blade, wielder);
+      expect(cut).toEqual({ titan, neck: true, felled: false });
+      expect(titan.flinch).toBe(1);
+    }
+    expect(titan.cuts).toBe(strokes.length);
+    expect(titan.state).not.toBe('fall');
+    // Townspeople are never cut.
+    for (const person of world.population.people.slice(0, 200)) {
+      expect(titans.cut({ x: person.x, y: person.y + 1, z: person.z })).toBeNull();
+    }
+  });
+
+  it('have bodies that hooks bite, that take a hook along as they move and bend, and that nobody goes through', () => {
+    const { world, titan } = meadowTitan(27);
+    const { titans } = world;
+    const nape = titans.napeOf(titan);
+    const napePoint = new Vector3(nape.x, nape.y, nape.z);
+    // From 30 m behind, straight at the back of the neck: the hook bites the skin there.
+    const facing = new Vector3(nape.facing.x, nape.facing.y, nape.facing.z);
+    const from = napePoint.clone().addScaledVector(facing, 30);
+    const seen = titans.firstOnRay(from, facing.clone().negate(), 100, true);
+    expect(seen?.titan).toBe(titan);
+    const bite = from.clone().addScaledVector(facing, -(seen?.distance ?? 0));
+    console.info(`A hook aimed at the nape bit ${bite.distanceTo(napePoint).toFixed(2)} m from it; the Titan is ${titan.height.toFixed(1)} m tall`);
+    expect(bite.distanceTo(napePoint)).toBeLessThan(0.03 * titan.height);
+    // Beside the head, and between the head and a raised arm, there is nothing to bite.
+    const left = new Vector3(-Math.cos(titan.yaw), 0, Math.sin(titan.yaw));
+    const beside = napePoint.clone().addScaledVector(left, 0.12 * titan.height).addScaledVector(facing, 30);
+    expect(titans.firstOnRay(beside, facing.clone().negate(), 100, true)).toBeNull();
+
+    // It walks on and turns; the bite stays at the same place on its neck.
+    const held = titan.hold(bite);
+    titan.x += 7;
+    titan.z -= 3;
+    titan.yaw += 0.8;
+    const moved = titans.napeOf(titan);
+    const now = held.where(new Vector3());
+    expect(now.distanceTo(new Vector3(moved.x, moved.y, moved.z))).toBeCloseTo(bite.distanceTo(napePoint), 4);
+    // It bends down to reach: the neck comes forwards and down, and the bite with it.
+    Object.assign(titan, { state: 'reach', now: TITAN_CLIP.reach, nowTime: REACH_LOWEST });
+    expect(titan.bend).toBe(1);
+    const bent = titans.napeOf(titan);
+    const low = held.where(new Vector3());
+    expect(low.y).toBeLessThan(now.y - 0.1 * titan.height);
+    expect(low.distanceTo(new Vector3(bent.x, bent.y, bent.z))).toBeCloseTo(bite.distanceTo(napePoint), 4);
+    Object.assign(titan, { state: 'rest', now: TITAN_CLIP.stand, nowTime: 0 });
+
+    // Somebody inside its chest is pushed out; somebody walking into its leg is stopped.
+    const behind = new Vector3(Math.sin(titan.yaw), 0, Math.cos(titan.yaw));
+    left.set(-Math.cos(titan.yaw), 0, Math.sin(titan.yaw));
+    const chest = new Vector3(titan.x, titan.y + 0.7 * titan.height, titan.z);
+    const velocity = new Vector3();
+    titans.fend([chest], 0.34, velocity, 1 / 60);
+    expect(velocity.length()).toBeGreaterThan(1);
+    const shin = new Vector3(titan.x, titan.y + 0.2 * titan.height, titan.z).addScaledVector(left, 0.085 * titan.height);
+    // Just touching the back of the shin.
+    const outside = shin.clone().addScaledVector(behind, 0.05 * titan.height);
+    const walking = behind.clone().multiplyScalar(-3);
+    titans.fend([outside], 0.34, walking, 1 / 60);
+    expect(walking.dot(behind)).toBeGreaterThan(-0.01);
+    const away = new Vector3(titan.x + 50, titan.y + 1, titan.z);
+    const still = new Vector3(1, 0, 0);
+    titans.fend([away], 0.34, still, 1 / 60);
+    expect(still.toArray()).toEqual([1, 0, 0]);
+  });
+
+  it('flinch at every cut, and stop reaching for the player', () => {
+    const { world, titan } = meadowTitan(23);
+    const { titans } = world;
+    const ahead = { x: titan.x - Math.sin(titan.yaw) * 0.6 * titan.height, z: titan.z - Math.cos(titan.yaw) * 0.6 * titan.height };
+    const player = { x: ahead.x, y: groundAt(ahead.x, ahead.z), z: ahead.z };
+    titans.player = player;
+    let caught = false;
+    titans.onCatch = () => {
+      caught = true;
+    };
+    const reachedAfter = runFor(20, 1 / 30, world, () => titan.state === 'reach');
+    expect(reachedAfter).toBeLessThan(20);
+    const pitch = titan.headPitch;
+    titans.cut(fromNape(titans, titan, 0.6));
+    expect(titan.state).not.toBe('reach');
+    runFor(0.3, 1 / 30, world);
+    // The head jerks down, and it stops.
+    expect(titan.headPitch).toBeLessThan(pitch - 0.1);
+    expect(titan.speed).toBeLessThan(0.3);
+    expect(caught).toBe(false);
+  });
+
+  it('fall after enough cuts, lie still, fade away, and another comes later where nobody sees it', () => {
+    const { world, titan } = meadowTitan(25);
+    const { titans } = world;
+    const sounds: string[] = [];
+    titans.onFall = (_, __, part) => sounds.push(part);
+    const needed = titan.cutsNeeded;
+    expect(needed).toBe(cutsToFell(titan.height));
+    for (let i = 1; i <= needed; i += 1) {
+      const cut = titans.cut(fromNape(titans, titan, 0.8));
+      expect(cut?.neck).toBe(true);
+      expect(cut?.felled).toBe(i === needed);
+      if (i < needed) runFor(1.5, 1 / 30, world);
+    }
+    expect(titan.state).toBe('fall');
+    expect(titan.holds).toBe(false);
+    const where = { x: titan.x, z: titan.z };
+    // Once down, it takes no more cuts and holds no hooks.
+    expect(titans.cut(fromNape(titans, titan, 0.8))).toBeNull();
+    const down = new Vector3(0, -1, 0);
+    expect(titans.firstOnRay(new Vector3(titan.x, titan.y + titan.height + 20, titan.z), down, 100, true)).toBeNull();
+    runFor(titan.fallSeconds + 1, 1 / 30, world);
+    expect(sounds).toEqual(['knees', 'body']);
+    expect(titan.nowTime).toBeGreaterThan(0.9);
+    expect(Math.hypot(titan.x - where.x, titan.z - where.z)).toBeLessThan(0.5);
+    expect(titan.shown).toBe(1);
+    // Lying there, it pushes whoever stands in it out sideways, and nobody high above it.
+    const ahead = new Vector3(-Math.sin(titan.yaw), 0, -Math.cos(titan.yaw));
+    const onIt = new Vector3(titan.x, titan.y + 0.12 * titan.height, titan.z).addScaledVector(ahead, 0.3 * titan.height);
+    const pushed = new Vector3();
+    titans.fend([onIt], 0.34, pushed, 1 / 60);
+    expect(Math.hypot(pushed.x, pushed.z)).toBeGreaterThan(1);
+    expect(pushed.y).toBe(0);
+    const above = new Vector3();
+    titans.fend([onIt.clone().setY(titan.y + 0.5 * titan.height)], 0.34, above, 1 / 60);
+    expect(above.length()).toBe(0);
+    runFor(8 + 4.5, 1 / 30, world);
+    // Gone, and a different one waits to come in its place.
+    const next = titans.titans[0];
+    expect(next).not.toBe(titan);
+    expect(next.id).toBe(titan.id);
+    expect(next.generation).toBe(1);
+    expect(next.active).toBe(false);
+    expect(next.returnIn).toBeGreaterThan(100);
+    expect([next.height, next.figure, next.colour]).not.toEqual([titan.height, titan.figure, titan.colour]);
+    // The same world gives the same one.
+    const again = meadowTitan(25);
+    for (let i = 0; i < needed; i += 1) again.world.titans.cut(fromNape(again.world.titans, again.titan, 0.8));
+    runFor(titan.fallSeconds + 14, 1 / 30, again.world);
+    expect(again.world.titans.titans[0].height).toBe(next.height);
+    // Minutes later it arrives, out of sight of the viewer.
+    const arrivedAfter = runFor(400, 0.5, world, () => titans.titans[0].active);
+    console.info(`A felled Titan of ${titan.height.toFixed(1)} m took ${needed} cuts; another came ${arrivedAfter.toFixed(0)} s after it faded`);
+    expect(arrivedAfter).toBeLessThan(310);
+    const viewer = titans.viewer;
+    expect(Math.hypot(next.x - viewer.x, next.z - viewer.z)).toBeGreaterThan(700);
+    expect(next.cuts).toBe(0);
+    expect(next.holds).toBe(false);
   });
 });

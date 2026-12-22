@@ -39,7 +39,9 @@ The owner set the order of Phases 2 to 4; the rest follows the original plan and
    buildings popping in (with the speed work); natural legs when walking and running; going
    inside homes; a taller, grander wall, a denser town of 3 to 5 storey houses, livelier
    streets and sharper graphics on strong computers; bigger, more numerous and more
-   realistic Titans. Fighting Titans was chosen too, to be planned with the storyline.
+   realistic Titans. Fighting Titans was chosen too. Done so far: Pages, hooks and swinging,
+   the speed work, more and bigger Titans, and (2026-12-22) fighting with two knives: only a
+   cut to the back of the neck counts, enough cuts fell a Titan, and another comes later.
    Owner's choices: a caught player fades out and wakes up safe inside the walls, with no gore;
    Titans are original, smooth like mannequins and unclothed; music and sounds are CC0
    recordings.
@@ -82,10 +84,10 @@ addresses that start with `/`.
 | `src/rendering` | Sky, clouds, light, ground, grass, rocks, water, trees, buildings, people's skin, final picture, quality presets |
 | `src/people` | Human body and skeleton, walking, running, jumping and swimming movement, feet placement; the townspeople's figures and their baked movements (`Figures.ts`, `CrowdPoses.ts`, `Clips.ts`) |
 | `src/people/town` | Townspeople: who lives where and what they do each hour (`Residents.ts`), the street network (`StreetMap.ts`), things to walk round (`Obstacles.ts`), everybody's movement (`Population.ts`) |
-| `src/titans` | Titans: where they can walk and how they find a way (`TitanLand.ts`), the wall and gates they keep out of (`WallShape.ts`), their behaviour (`TitanSystem.ts`); drawn by `src/rendering/TitanDrawing.ts` |
+| `src/titans` | Titans: where they can walk and how they find a way (`TitanLand.ts`), the wall and gates they keep out of (`WallShape.ts`), their solid body (`TitanBody.ts`), their behaviour, cuts and falls (`TitanSystem.ts`); drawn by `src/rendering/TitanDrawing.ts` |
 | `src/physics` | Rapier wrapper; tree trunks become solid only near the player |
-| `src/player` | The walking body, the drawn person, the follow camera, becoming the player, the flying observer; the grapple gear (`GrappleGear.ts` hooks, wires and gas, `HookSearch.ts` what a hook meets, `GearModel.ts` the belt, reels and bottle); its wires are drawn by `src/rendering/GearDrawing.ts` |
-| `src/audio` | Everything heard: wind made in code, animals, water, footsteps, music (`SoundSystem.ts` connects them) |
+| `src/player` | The walking body, the drawn person, the follow camera, becoming the player, the flying observer; the grapple gear (`GrappleGear.ts` hooks, wires and gas, `HookSearch.ts` what a hook meets, `GearModel.ts` the belt, reels and bottle); its wires are drawn by `src/rendering/GearDrawing.ts`; the two knives (`Knives.ts` the slashes, `KnifeModel.ts` their shape) |
+| `src/audio` | Everything heard: wind made in code, animals, water, footsteps, the knives (made in code, `KnifeSounds.ts`), music (`SoundSystem.ts` connects them) |
 | `src/input`, `src/ui`, `src/storage` | Keys and mouse, menus and panels, saved settings, the kept world (`WorldStore.ts`) and downloads kept in the browser (`Downloads.ts`) |
 | `src/workers` | Background threads; messages are typed in `protocol.ts` |
 | `tools` | One-off scripts that turned downloaded CC0 files into the people (`build-human`, `build-townspeople`, `townspeople-pictures`), the Titans (`build-titans`) and tree pictures, packed the materials (`pack-materials`), and shortened two recordings (`cut-mp3`); `world-version.mjs` is used by every build |
@@ -176,16 +178,37 @@ addresses that start with `/`.
   `TitanSystem.player` is set by `Engine` only in Play mode, and `onCatch` starts the
   fade-out, the move to `WorldManager.findSafePlace` and `forget()`. Titans are drawn with
   the townspeople's baked-pose shader code (`POSE_FUNCTIONS` in `CrowdMaterial.ts`), with
-  their own pose texture. Unit tests for all of this are in `tests/unit/townspeople.test.ts`.
+  their own pose texture: walk, stand, reach and fall (`TITAN_CLIP`). Their solid body
+  (`TitanBody.ts`, `TitanShape`) is a few capsules and a ball in shares of the height, bent
+  with the reach (`reachBend`), plus one lying capsule once fallen; `firstOnRay` finds it for
+  hooks and the aim mark, and `fend` pushes the player's three body balls out of it before
+  each move (`PlayerController.fend`). Unit tests for all of this are in
+  `tests/unit/townspeople.test.ts`; the fall pose is tested in `crowd.test.ts`.
+- **Fighting** (owner's choices of 2026-12-22: defeat after hits, back of the neck only,
+  two knives, no blood or gore, townspeople never hurt). `Knives` (`src/player/Knives.ts`)
+  slashes with the hands in turn on F or the middle mouse button (`BUTTON_TAPS`), at most one
+  slash queued, and bends the arms in `HumanMotion.adjust`; the blades (`KnifeModel.ts`) hang
+  from the hand bones. At `STRIKE_AT` of each slash `Engine.strike` sends the stroke, from
+  the shoulders `BLADE_REACH` forward, to `TitanSystem.cut`. A cut counts only within
+  `KNIFE_REACH` (plus the neck's thickness) of the nape and from behind it (`FROM_BEHIND`)
+  or right beside it; anything else that touches the body is a glance. `cutsToFell(height)`
+  cuts (3 to 6) fell a Titan: each one makes it flinch and stops a reach; the last starts
+  `fell()`: the state `fall` plays the fall clip (kneeling at `FALL_KNEES`, on its face at
+  `FALL_BODY`, both with a thud), lies `LIES_SECONDS`, fades, and the same slot gets a new
+  Titan with other looks (`generation`) after 120 to 300 s, out of sight. Tests:
+  `townspeople.test.ts` ('fighting a Titan'), `knives.test.ts`, `input.test.ts`, and the
+  app test's "Knives" check, which hooks a Titan's neck and cuts it.
 - **Grapple gear** (`src/player/GrappleGear.ts`). Each reel winds its wire in at most
   `WIND_SPEED` (15 m/s, 27 with gas) and pulls with up to 30 m/s² until the wearer comes that
   fast; it never holds anybody back, so swings and falls keep their speed. A holding wire
   only gets shorter (`propel` removes outward velocity). While the gear carries the body,
   `PlayerController` is `flying`: it keeps its momentum (air drag, a little steering, top
   speed 42 m/s) instead of easing to a walk, and blocked movement takes that part of the
-  velocity away. A hook that bites a wall's face looks for a top up to 4.5 m above it
-  (`HookSearch.ts`, `ledge`), and measures how far anything below that top juts out
-  (`front`), such as the great wall's parapets on brackets. Near the hook the wearer climbs
+  velocity away. A hook that bites something that moves, such as a Titan, keeps its
+  `Carrier` and asks it for the bitten point every step (`CarriedPoint.where`); it comes
+  back once the carrier no longer `holds` (a falling Titan). A hook that bites a wall's
+  face looks for a top up to 4.5 m above it (`HookSearch.ts`, `ledge`), and measures how far
+  anything below that top juts out (`front`), such as the great wall's parapets on brackets. Near the hook the wearer climbs
   over the edge, keeping out past what juts out until above the top, also past parapets,
   and the hook lets go on top. A climb comes up no faster than it takes to rise about a
   metre above the edge, and above the top the wire pays out instead of pulling back. Gas is
@@ -214,6 +237,20 @@ addresses that start with `/`.
   (the menu's "Pictures per second"), which keeps a fanless tablet from throttling.
   `WallHorizon` hides what the town wall covers. Shaders are compiled in parallel behind
   the menu (`prepare()` with `compileAsync`). Boulders of one shape share one solid shape.
+  `PhysicsManager.step` runs Rapier's `physicsPipeline.step` itself instead of
+  `World.step`, which afterwards visits every one of the thousands of colliders twice
+  (`mapNewSoftBodies`, needed only for soft bodies, which this game has none of). With
+  townspeople moving nearby that took nearly half the processor's time at the market square
+  (12.9 fps before, 34 after).
+- **Nothing pops in.** Houses, street furniture and the landmarks (wall sections, towers,
+  bridge, hall) are drawn by `InstancedParts`, which changes a building's shape gradually:
+  over a band of 10% of the change distance (at least 3 m) the coarser shape dithers in as
+  the finer one dithers out (`createStructureMaterial(..., fading)`, `aFade`). The far shape
+  of a landmark keeps its shadow within 1.6 shadow ranges. Bigger street furniture is seen
+  from further away (`PROP_SIZE`, `PROP_REACH` in `Structures.ts`). Lists of what is drawn
+  are chosen again only after the view moves 0.8 m or turns, so everything chosen keeps a
+  margin for that (`ViewMargin.ts`), and nothing at the edge of the picture goes missing.
+  Tests are in `tests/unit/shapes.test.ts`.
 - **Settings have a version** (`settingsVersion` in `Configuration.ts`). When a default
   must change for people who already saved settings, raise it and add a step to
   `upgradeSettings`.
@@ -231,3 +268,18 @@ in the meadows and streets 43 to 60 fps (Phase 1: 55 to 60). Graphics time on th
 is about 17 to 22 ms against 13 to 16 ms in Phase 1. The largest costs are the ground
 shader (about 4 ms), houses in the streets (2 to 4 ms), the lake surface (about 2.5 ms) and
 dense forest seen from inside. Look there first when making it faster.
+
+`node tests/app/measure-speed.mjs [quality] [seconds] [rounds]` measures four fixed places.
+Until 2026-12-22 it put the body where the camera had been before, not at the place named
+(the eyes follow a teleport only at the next picture), so earlier figures per place are
+unreliable. On 2026-12-22, Performance at its own sharpness (0.62), the processor busy with
+other programs: market square 26 to 36 fps (graphics chip 22 to 26 ms), street 27 fps
+(33 ms), lake shore 19 fps (50 ms), and the "meadow" spot, which is under trees, 12 fps
+(77 ms). Among trees, the leaves take about two thirds of the graphics chip's time: many
+layers of leaf cards, each lit. Their cost follows the number of pixels, not the number
+of trees. Measured and dropped, so do not try them again unchanged: hiding single tree
+pictures behind the wall in their vertex shader (slower), dissolving leaves within 2.5 m
+of the eyes (no faster), and drawing tree depth first so that only the nearest leaf is
+lit (no faster, presumably because the leaf shader must still discard). Compare versions
+by switching them back and forth in one sitting; this machine's speed drifts too much for
+anything else.

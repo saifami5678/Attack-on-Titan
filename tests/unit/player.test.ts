@@ -164,6 +164,36 @@ describe('floors that people built', () => {
   });
 });
 
+describe('the solid world', () => {
+  it('finds solid things where they are, step after step, as they come, move and go', () => {
+    const physics = createRoom();
+    const down = new Vector3(0, -1, 0);
+    const below = (x: number) => physics.castRay(new Vector3(x, FLOOR + 10, 30), down, 20)?.thing;
+    const start = physics.world.colliders.len();
+    const person = physics.addStatic(RAPIER.ColliderDesc.capsule(0.6, 0.24).setTranslation(0, FLOOR + 0.84, 30), 'person');
+    physics.step(STEP);
+    expect(below(0)).toBe('person');
+    for (let i = 1; i <= 30; i += 1) {
+      physics.move(person, { x: i * 0.1, y: FLOOR + 0.84, z: 30 });
+      physics.step(STEP);
+    }
+    expect(below(3)).toBe('person');
+    expect(below(0)).toBe('ground');
+    physics.remove(person);
+    physics.step(STEP);
+    expect(below(3)).toBe('ground');
+    expect(physics.world.colliders.len()).toBe(start);
+    // The player's body is made and removed through Rapier's own calls.
+    const player = createPlayer(physics);
+    run(physics, player, 1, FORWARD);
+    expect(player.position.y - FLOOR).toBeGreaterThan(-0.04);
+    expect(Math.hypot(player.position.x, player.position.z)).toBeGreaterThan(1);
+    player.dispose();
+    physics.step(STEP);
+    expect(physics.world.colliders.len()).toBe(start);
+  });
+});
+
 describe('a person in water', () => {
   it('is slowed down by wading, the more the deeper it gets', () => {
     const speeds = [0, 0.4, 0.8, 1.1].map((depth) => {

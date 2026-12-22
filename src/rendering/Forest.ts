@@ -26,12 +26,10 @@ import {
   treeWidth,
   type TreeUniforms,
 } from './TreeMaterial';
+import { MOVE_LIMIT, TURN_LIMIT, viewRoom } from './ViewMargin';
 import type { WallHorizon } from './WallHorizon';
 import type { WorldUniforms } from './WorldShading';
 
-/** Choose the trees again when the camera has moved or turned more than this. */
-const MOVE_LIMIT = 0.8;
-const TURN_LIMIT = 0.9998;
 /** Solid trees turn into flat pictures over the last part of their range. */
 const FADE_SHARE = 0.16;
 const UP = new Vector3(0, 1, 0);
@@ -147,7 +145,7 @@ export class Forest {
       if (distance > solidTreeDistance) return;
       this.sphere.center.set(trees[o], trees[o + 1] + 9 * size, trees[o + 2]);
       // The margin keeps shadows of trees just outside the picture.
-      this.sphere.radius = 11 * size + (flat < shadowRange ? 14 : 0);
+      this.sphere.radius = 11 * size + (flat < shadowRange ? 14 : 0) + viewRoom(flat);
       if (horizon.hides(trees[o], trees[o + 2], 8 * size, trees[o + 1] + 24 * size)) return;
       if (this.frustum.intersectsSphere(this.sphere)) visible.push({ tree, distance });
     });

@@ -2,7 +2,18 @@
 import { readFileSync } from 'node:fs';
 import { Matrix4, Vector3 } from 'three';
 import { beforeAll, describe, expect, it } from 'vitest';
-import { CLIP, CLIP_COUNT, CLIP_FRAMES, REACH_LOWEST, ROWS_PER_CLIP, TITAN_CLIP, TITAN_CLIP_COUNT } from '../../src/people/Clips';
+import {
+  CLIP,
+  CLIP_COUNT,
+  CLIP_FRAMES,
+  FALL_KNEES,
+  FALL_LAST,
+  FALL_LYING,
+  REACH_LOWEST,
+  ROWS_PER_CLIP,
+  TITAN_CLIP,
+  TITAN_CLIP_COUNT,
+} from '../../src/people/Clips';
 import {
   bakePoses,
   FLOATS_PER_ROW,
@@ -13,6 +24,7 @@ import {
   type FigureBody,
 } from '../../src/people/CrowdPoses';
 import { readFigures, type FigureFile, type FigureShape } from '../../src/people/Figures';
+import { bodyBounds } from '../../src/rendering/TitanDrawing';
 
 function loadFigures(kind: BodyKind = 'townsperson'): FigureShape[] {
   const [folder, file] = kind === 'titan' ? ['titans', 'titans'] : ['townspeople', 'townspeople'];
@@ -191,6 +203,59 @@ describe('Titans', () => {
       expect(hand.distanceTo(new Vector3(REACH_HAND.x, REACH_HAND.y, REACH_HAND.z).multiplyScalar(size))).toBeLessThan(0.3 * size);
       const ankle = figure.bones[bone('left_foot')].at.y;
       for (const side of ['left', 'right']) expect(at(`${side}_foot`, lowest).y).toBeLessThan(ankle + 0.05);
+    }
+  });
+  it('fall to their knees, then forwards on their faces, and stay within what is drawn', () => {
+    for (const figure of figures) {
+      const poses = bake(figure);
+      const size = figure.eyes.y / 1.63;
+      const height = figure.height;
+      const bone = (name: string): number => figure.bones.findIndex((candidate) => candidate.name === name);
+      const at = (name: string, frame: number): Vector3 =>
+        posed(poses, TITAN_CLIP.fall * ROWS_PER_CLIP + frame, bone(name), figure.bones[bone(name)].at);
+      const knees = Math.round(FALL_KNEES * CLIP_FRAMES);
+      const lying = Math.round(FALL_LYING * CLIP_FRAMES);
+      const last = Math.floor(FALL_LAST * CLIP_FRAMES);
+      const standingHead = at('head', 0).y;
+      const report = (frame: number): string =>
+        ['pelvis', 'head', 'left_shin', 'left_foot', 'right_hand']
+          .map((name) => `${name} ${at(name, frame).toArray().map((v) => (v / size).toFixed(2)).join(',')}`)
+          .join('  ');
+      console.info(`${figure.name} kneeling: ${report(knees)}`);
+      console.info(`${figure.name} lying: ${report(lying)}`);
+      // On its knees: the knees on the ground, the body still upright.
+      for (const side of ['left', 'right']) expect(at(`${side}_shin`, knees).y).toBeLessThan(0.16 * size);
+      expect(at('head', knees).y).toBeGreaterThan(0.6 * standingHead);
+      // Lying on its face, the head well ahead of the feet, nothing under the ground.
+      for (const frame of [lying, last]) {
+        expect(at('head', frame).y).toBeLessThan(0.4 * size);
+        expect(at('pelvis', frame).y).toBeLessThan(0.3 * size);
+        expect(at('head', frame).z - at('left_foot', frame).z).toBeGreaterThan(0.75 * height);
+        let lowest = { name: '', y: Infinity };
+        figure.bones.forEach(({ name, at: rest }, i) => {
+          const y = posed(poses, TITAN_CLIP.fall * ROWS_PER_CLIP + frame, i, rest).y / size;
+          if (y < lowest.y) lowest = { name, y };
+        });
+        console.info(`${figure.name} frame ${frame}: lowest joint ${lowest.name} at ${lowest.y.toFixed(3)}`);
+        expect(lowest.y).toBeGreaterThan(0);
+      }
+      // Every joint stays inside the sphere that decides whether the Titan is drawn.
+      let furthest = -Infinity;
+      let where = '';
+      for (let frame = 0; frame <= last; frame += 1) {
+        const { up, ahead, reach } = bodyBounds(frame / CLIP_FRAMES);
+        const middle = new Vector3(0, up * height, ahead * height);
+        for (let i = 0; i < figure.bones.length; i += 1) {
+          const joint = posed(poses, TITAN_CLIP.fall * ROWS_PER_CLIP + frame, i, figure.bones[i].at);
+          const beyond = joint.distanceTo(middle) / height - reach;
+          if (beyond > furthest) {
+            furthest = beyond;
+            where = `${figure.bones[i].name} in frame ${frame} at ${joint.toArray().map((v) => v.toFixed(2)).join(',')}`;
+          }
+        }
+      }
+      console.info(`${figure.name}: the joint nearest the edge of the drawn sphere is ${(-furthest).toFixed(3)} heights inside: ${where}`);
+      expect(furthest).toBeLessThan(-0.06);
     }
   });
 });

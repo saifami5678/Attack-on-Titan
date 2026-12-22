@@ -92,17 +92,37 @@ vec3 glassReflection( vec3 worldNormal, vec3 position ) {
 }
 `;
 
-/** One material for everything people built: stone, plaster, timber, tiles, glass, iron and cloth. */
+/**
+ * While a thing changes from one shape to another, both are drawn, each in a complementary
+ * share of the pixels: the per-copy `aFade` keeps the pixels whose dither value is below it,
+ * and a negative `aFade` keeps those at or above minus it.
+ */
+const FADE_DECLARATIONS = /* glsl */ `
+attribute float aFade;
+varying float vFade;
+`;
+
+const FADE_TEST = /* glsl */ `
+	{
+		float dither = fract( 52.9829189 * fract( dot( gl_FragCoord.xy, vec2( 0.06711056, 0.00583715 ) ) ) );
+		if ( vFade >= 0.0 ? dither >= vFade : dither < -vFade ) discard;
+	}`;
+
+/**
+ * One material for everything people built: stone, plaster, timber, tiles, glass, iron and cloth.
+ * @param fading for copies changing shape (see FADE_DECLARATIONS); leaving pixels out costs
+ *   speed, so only those copies use it
+ */
 export function createStructureMaterial(
   uniforms: WorldUniforms,
   textures: MaterialTextures,
   own: StructureUniforms,
   rich: boolean,
+  fading = false,
 ): MeshStandardMaterial | MeshLambertMaterial {
   const material = rich
     ? new MeshStandardMaterial({ roughness: 1, metalness: 0 })
     : new MeshLambertMaterial();
-  material.name = 'Structure';
   const photographs: Record<string, IUniform> = {
     uStructureColour: { value: textures.colour },
     uStructureDetail: { value: textures.detail },
@@ -119,11 +139,12 @@ export function createStructureMaterial(
     Object.assign(shader.uniforms, photographs, own);
 
     let vertex = shader.vertexShader;
-    vertex = replaceOnce(vertex, '#include <common>', `#include <common>\n${VERTEX_DECLARATIONS}`);
+    vertex = replaceOnce(vertex, '#include <common>', `#include <common>\n${VERTEX_DECLARATIONS}${fading ? FADE_DECLARATIONS : ''}`);
     vertex = replaceOnce(
       vertex,
       '#include <begin_vertex>',
       /* glsl */ `#include <begin_vertex>
+	${fading ? 'vFade = aFade;' : ''}
 	vLook = aLook;
 	vPhotoUv = uv;
 	#ifdef USE_INSTANCING
@@ -140,6 +161,10 @@ export function createStructureMaterial(
     shader.vertexShader = vertex;
 
     let fragment = shader.fragmentShader;
+    if (fading) {
+      fragment = replaceOnce(fragment, '#include <common>', '#include <common>\nvarying float vFade;');
+      fragment = replaceOnce(fragment, '#include <clipping_planes_fragment>', `#include <clipping_planes_fragment>${FADE_TEST}`);
+    }
     fragment = replaceOnce(
       fragment,
       '#include <map_fragment>',
@@ -252,6 +277,7 @@ export function createStructureMaterial(
     );
     shader.fragmentShader = fragment;
   };
-  material.customProgramCacheKey = () => `structure-${rich ? 'rich' : 'plain'}`;
+  material.name = fading ? 'Structure changing shape' : 'Structure';
+  material.customProgramCacheKey = () => `structure-${rich ? 'rich' : 'plain'}${fading ? '-fading' : ''}`;
   return material;
 }

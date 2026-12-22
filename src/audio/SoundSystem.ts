@@ -36,6 +36,7 @@ import {
   type StepSound,
 } from './SoundMath';
 import { hookBiteSamples, hookShotSamples } from './GearSounds';
+import { knifeSamples, type KnifeSound } from './KnifeSounds';
 import { titanStepSamples } from './TitanSteps';
 import { LoopVoice, playOnce, type LoopOptions } from './Voices';
 import { planWaterSounds, type WaterSoundMap } from './WaterSounds';
@@ -84,6 +85,8 @@ export interface SoundStatus {
   /** Hooks of the grapple gear fired, and hooks that arrived. */
   hookShots: number;
   hookBites: number;
+  /** Slashes of the knives heard, and cuts and glances. */
+  knifeSounds: number;
   music: { state: MusicState; piece: string | null; silenceLeft: number; problems: readonly string[] };
 }
 
@@ -119,6 +122,8 @@ export class SoundSystem {
   private titanThuds: AudioBuffer[] = [];
   private hookShots: AudioBuffer[] = [];
   private hookBites: AudioBuffer[] = [];
+  private swishes: AudioBuffer[] = [];
+  private knifeHits: Partial<Record<KnifeSound, AudioBuffer>> = {};
   /** Gas streaming from the gear, and air rushing past the ears at speed. */
   private gas: LoopVoice | null = null;
   private rush: LoopVoice | null = null;
@@ -143,6 +148,7 @@ export class SoundSystem {
   private titanStepCount = 0;
   private hookShotCount = 0;
   private hookBiteCount = 0;
+  private knifeCount = 0;
   private lastStep: SoundStatus['lastStep'] = null;
 
   constructor(
@@ -194,6 +200,11 @@ export class SoundSystem {
     this.titanThuds = [0, 1, 2].map((variant) => bufferOf(titanStepSamples(context.sampleRate, variant)));
     this.hookShots = [0, 1].map((variant) => bufferOf(hookShotSamples(context.sampleRate, variant)));
     this.hookBites = [true, false].map((grips) => bufferOf(hookBiteSamples(context.sampleRate, grips)));
+    this.swishes = [0, 1, 2].map((variant) => bufferOf(knifeSamples('swish', context.sampleRate, variant)));
+    this.knifeHits = {
+      cut: bufferOf(knifeSamples('cut', context.sampleRate)),
+      glance: bufferOf(knifeSamples('glance', context.sampleRate)),
+    };
     const hissBand = new BiquadFilterNode(context, { type: 'bandpass', frequency: 2600, Q: 0.7 });
     hissBand.connect(this.worldBus);
     this.gas = new LoopVoice(context, hissBand, createNoise(context, 'gear/gas', false));
@@ -449,6 +460,25 @@ export class SoundSystem {
     this.hookBiteCount += 1;
   }
 
+  /** A knife swishes through the air, cuts into the back of a Titan's neck, or glances off. */
+  knife(kind: KnifeSound, x: number, y: number, z: number): void {
+    const { context, worldBus, random, swishes } = this;
+    if (!context || !worldBus) return;
+    let buffer: AudioBuffer | undefined;
+    if (kind === 'swish') {
+      if (swishes.length === 0) return;
+      const index = pickOther(swishes.length, this.lastPick.get('swish') ?? -1, random.next());
+      this.lastPick.set('swish', index);
+      buffer = swishes[index];
+    } else {
+      buffer = this.knifeHits[kind];
+    }
+    if (!buffer) return;
+    const level = kind === 'swish' ? 0.45 : kind === 'cut' ? 0.8 : 0.6;
+    playOnce(context, worldBus, { buffer, level, rate: random.range(0.94, 1.06), x, y, z, near: 2 });
+    this.knifeCount += 1;
+  }
+
   /**
    * The continuous sounds of flying with the gear. Call once per frame.
    * @param hiss how strongly gas streams out, 0 to about 2
@@ -524,6 +554,7 @@ export class SoundSystem {
       titanSteps: this.titanStepCount,
       hookShots: this.hookShotCount,
       hookBites: this.hookBiteCount,
+      knifeSounds: this.knifeCount,
       music: this.music?.status ?? { state: 'resting', piece: null, silenceLeft: 0, problems: [] },
     };
   }

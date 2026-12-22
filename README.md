@@ -63,13 +63,24 @@ faster on small computers.
   market square. In Observe mode a click on a Titan says how tall it is and what it is
   doing.
 
+  You can fight them with two short knives, one in each hand. Press **F** or the middle
+  mouse button to slash; the hands take turns. Only a cut to the back of the neck counts,
+  and only from behind or right beside it: anywhere else the blade glances off. Each cut
+  makes the Titan flinch and stop reaching for you. Small Titans need three cuts, the
+  biggest six; a message counts the cuts. After the last one it sinks
+  to its knees, falls forward onto its face, lies still for a while and fades away; another
+  one comes back later, out of sight. There is no blood: this is not a gory game. The
+  easiest way is to hook the back of a Titan's neck, wind in with **Space** until you hang
+  there, and slash. Titans are solid: you cannot walk or fly through them, and a hook that
+  bites one holds and moves with it, until it falls.
+
 - **Grapple gear:** the player wears a belt with a steel reel on each hip and a brass
-  bottle of gas on the back (an original design, without blades). Each reel fires a hook on
+  bottle of gas on the back (an original design). Each reel fires a hook on
   a 75-metre wire towards the middle of the view: hold the left mouse button (or Q) for the
   left hook and the right mouse button (or E) for the right one, and let go to release it.
   Both hooks work at the same time: hold one, turn, and fire the other at the next
-  building. A hook holds on walls, roofs, trees, rocks and the ground; it passes people by
-  and slips off a Titan's smooth skin. The reel winds in at 15 metres per second and pulls
+  building. A hook holds on walls, roofs, trees, rocks, the ground and Titans; it passes
+  people by. The reel winds in at 15 metres per second and pulls
   you towards the hook, so you swing around it and keep your speed after letting go.
   **Space** winds in faster (27 m/s). **Shift** in the air gives a push of gas towards
   where you look, starting with a burst at each press. Gas carries you far and slows a
@@ -132,6 +143,7 @@ play sound before that. The first piece of music begins after about half a minut
 | Left click | Inspect what you point at (Observe) |
 | Left / right mouse button, or Q / E | Fire and hold the left / right hook of the grapple gear (Play) |
 | Space (holding a hook) | Wind the wires in fast, using gas |
+| F or middle mouse button | Slash with the knives (Play) |
 | Shift (in the air with the gear) | A push of gas towards where you look |
 | Right click (Observe) or Z | Zoom |
 | P | Pause or resume |
@@ -181,12 +193,13 @@ All settings are in the main menu and are remembered after you close the browser
 - Townspeople do not speak, and they cannot be followed into a house: at the door they
   fade away, and they come out again when their next task begins. Nobody crosses the
   bridge yet.
-- Titans are not solid: you can walk through their legs, and they walk through the trees
-  of light woods instead of pushing them aside. The town gates are open archways with no
-  doors; Titans simply never go near them. Titans have no story yet; that comes in
-  Phase 4.
-- The wires of the grapple gear pass through anything between you and the hook, and a
-  hook cannot hold on a Titan, so there is no fighting. Landing from high up does no harm.
+- Titans walk through the trees of light woods instead of pushing them aside. The town
+  gates are open archways with no doors; Titans simply never go near them. Titans have no
+  story yet; that comes in Phase 4.
+- A Titan's body is felt as a few rounded shapes (legs, body, arms, neck and head), not its
+  exact skin, so a hook or your body can stop a hand's breadth away from it.
+- The wires of the grapple gear pass through anything between you and the hook. Landing
+  from high up does no harm.
 
 ## If something goes wrong
 

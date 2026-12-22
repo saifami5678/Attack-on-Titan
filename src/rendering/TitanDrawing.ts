@@ -19,7 +19,7 @@ import {
   type Material,
   type Vector3,
 } from 'three';
-import { CLIP_FRAMES, ROWS_PER_CLIP, ROWS_PER_TITAN } from '../people/Clips';
+import { CLIP_FRAMES, FALL_LYING, ROWS_PER_CLIP, ROWS_PER_TITAN, TITAN_CLIP } from '../people/Clips';
 import type { FigureShape } from '../people/Figures';
 import { MOST_TITANS, TITAN_COLOURS, type Titan } from '../titans/TitanSystem';
 import { FADE, POSE_FUNCTIONS, createCrowdUniforms, poseDefines, type CrowdUniforms } from './CrowdMaterial';
@@ -47,6 +47,17 @@ const smoothstep = (value: number): number => {
   const t = Math.min(1, Math.max(0, value));
   return t * t * (3 - 2 * t);
 };
+
+/**
+ * Where the middle of a Titan's body is, as shares of its height above and ahead of its
+ * feet, and how far the body reaches from there. It moves forwards and down as the Titan
+ * falls on its face.
+ * @param fallen how far the falling movement has come, 0 to 1, or 0 for one that stands
+ */
+export function bodyBounds(fallen: number): { up: number; ahead: number; reach: number } {
+  const lying = smoothstep(fallen / FALL_LYING);
+  return { up: 0.5 - 0.3 * lying, ahead: 0.15 * lying, reach: 0.62 + 0.03 * lying };
+}
 
 interface Level {
   mesh: Mesh<InstancedBufferGeometry>;
@@ -124,8 +135,13 @@ export class TitanDrawing {
       if (!titan.active || titan.shown <= 0.002) continue;
       const distance = Math.hypot(titan.x - viewer.x, titan.y + titan.height / 2 - viewer.y, titan.z - viewer.z);
       if (distance > FURTHEST) continue;
-      bounds.center.set(titan.x, titan.y + 0.5 * titan.height, titan.z);
-      bounds.radius = 0.62 * titan.height + 1;
+      const { up, ahead, reach } = bodyBounds(titan.now === TITAN_CLIP.fall ? titan.nowTime : 0);
+      bounds.center.set(
+        titan.x - Math.sin(titan.yaw) * ahead * titan.height,
+        titan.y + up * titan.height,
+        titan.z - Math.cos(titan.yaw) * ahead * titan.height,
+      );
+      bounds.radius = reach * titan.height + 1;
       if (!this.frustum.intersectsSphere(bounds)) continue;
       if (horizon?.hides(titan.x, titan.z, 0.3 * titan.height, titan.y + titan.height)) continue;
       seen.push({ titan, distance });

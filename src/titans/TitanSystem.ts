@@ -1,16 +1,21 @@
-import type { Vector3 } from 'three';
+import { Vector3 } from 'three';
 import {
+  FALL_BODY,
+  FALL_KNEES,
+  FALL_LAST,
   REACH_LOWEST,
   TITAN_CLIP,
   TITAN_CLIP_SECONDS,
   TITAN_WALKING_SPEED,
   type TitanClip,
 } from '../people/Clips';
-import { REACH_HAND } from '../people/CrowdPoses';
+import { REACH_HAND, reachBend } from '../people/CrowdPoses';
 import { turned } from '../people/Footwork';
 import { SECONDS_PER_DAY, type SimulationClock } from '../simulation/SimulationClock';
 import type { SimulationSystem } from '../simulation/SimulationManager';
 import { SeededRandom, hashText } from '../world/WorldSeed';
+import type { Carrier, CarriedPoint } from '../player/GrappleGear';
+import { TitanShape, type BodyMeasures, type BodyState } from './TitanBody';
 import type { TitanLand, Way } from './TitanLand';
 
 /** The most Titans that roam the land at once; each day brings between the fewest and this many. */
@@ -35,6 +40,35 @@ const SEARCHES = 8;
 const JUMP = 900;
 /** Seconds of fading in or out. */
 const FADE_SECONDS = 4;
+
+/*
+ * Fighting. Only a cut to the back of the neck counts. Each one makes the Titan flinch;
+ * after enough of them, more for a bigger Titan, it sinks to its knees, falls forwards,
+ * lies still and fades away. Some minutes later another one comes, where nobody sees it.
+ */
+/** Metres from the point of a knife to the skin at the back of a neck for a cut to land... */
+export const KNIFE_REACH = 1.6;
+/** ...plus this much per size of the Titan, for the thickness of its neck. */
+const NECK_THICKNESS = 0.07;
+/** The knife must come from behind: the direction from the nape to the knife, along the way the nape faces, at least this much. */
+const FROM_BEHIND = 0.15;
+/** Where the nape is: above and behind the neck joint, for a figure of size 1. */
+const NAPE_UP = 0.03;
+const NAPE_BACK = 0.07;
+/** How fast the player is pushed out of a Titan's body at most, in metres per second. */
+const FEND_SPEED = 6;
+/** Seconds that a flinch lasts. */
+const FLINCH_SECONDS = 0.9;
+/** Seconds that a fallen Titan lies still before it fades away. */
+const LIES_SECONDS = 8;
+/** Seconds after a Titan faded away until another one comes in its place. */
+const RETURN_LEAST = 120;
+const RETURN_MOST = 300;
+
+/** Cuts to the back of the neck that bring down a Titan of some height: 3 for the smallest, 6 for the biggest. */
+export function cutsToFell(height: number): number {
+  return 2 + Math.round(height / 6);
+}
 
 /** Mannequin colours: how much light the skin gives back, in red, green and blue. */
 export const TITAN_COLOURS: readonly (readonly [number, number, number])[] = [
@@ -61,20 +95,16 @@ export interface Bystander extends Body {
 }
 
 /** What the Titans need to know about each figure made by tools/build-titans.mjs. */
-export interface TitanFigure {
+export interface TitanFigure extends BodyMeasures {
   name: string;
-  /** Height in metres at size 1. */
-  height: number;
-  /** Height of the eyes at size 1. */
-  eyes: number;
   /** Metres covered by one round of the walking movement at size 1. */
   stride: number;
 }
 
-export type TitanState = 'rest' | 'roam' | 'wall' | 'follow' | 'reach' | 'leave';
+export type TitanState = 'rest' | 'roam' | 'wall' | 'follow' | 'reach' | 'leave' | 'fall';
 
 /** One Titan. */
-export class Titan {
+export class Titan implements BodyState, Carrier {
   x = 0;
   y = 0;
   z = 0;
@@ -113,6 +143,14 @@ export class Titan {
   handChecked = false;
   /** Something to look at, or null to look ahead. */
   lookAt: Body | null = null;
+  /** Cuts to the back of the neck so far. */
+  cuts = 0;
+  /** 1 just after a cut, then down to 0 over FLINCH_SECONDS. */
+  flinch = 0;
+  /** Seconds since it began to fall. */
+  fallen = 0;
+  /** Seconds until this Titan comes into the land in place of one that fell; 0 if it is not waiting. */
+  returnIn = 0;
   readonly random: SeededRandom;
   /** Metres from the soles to the top of the head. */
   readonly height: number;
@@ -123,22 +161,29 @@ export class Titan {
   /** Where the right hand comes lowest while reaching, in the body's own frame (X left, Z forward). */
   readonly hand: { x: number; z: number };
 
+  /**
+   * @param generation 0 for the first Titan in its place, then 1 for the one that comes after
+   *   it fell, and so on; each looks different
+   */
   constructor(
     readonly id: number,
     readonly figure: number,
     readonly colour: number,
-    shape: TitanFigure,
+    /** Its body, for what touches it. */
+    readonly shape: TitanShape,
     seed: string,
+    readonly generation = 0,
   ) {
-    this.random = new SeededRandom(hashText(`titan/${seed}/${id}`));
+    const name = generation === 0 ? `${id}` : `${id}/${generation}`;
+    this.random = new SeededRandom(hashText(`titan/${seed}/${name}`));
     // Half of them between eight and seventeen metres; a few small ones and a few of over
     // twenty. Even the biggest walks slower than a running person (see the tests).
-    const pick = new SeededRandom(hashText(`titan looks/${seed}/${id}`));
+    const pick = new SeededRandom(hashText(`titan looks/${seed}/${name}`));
     this.height = 5 + 17 * Math.pow(pick.next(), 1.3);
-    this.size = this.height / shape.height;
+    this.size = this.height / shape.measures.height;
     this.walkSpeed = TITAN_WALKING_SPEED * Math.sqrt(this.size) * 0.9;
     this.reachSeconds = TITAN_CLIP_SECONDS[TITAN_CLIP.reach] * Math.pow(this.size, 0.4);
-    const eyeScale = (shape.eyes / 1.63) * this.size;
+    const eyeScale = (shape.measures.eyes / 1.63) * this.size;
     this.hand = { x: REACH_HAND.x * eyeScale, z: REACH_HAND.z * eyeScale };
     this.nowTime = this.random.next();
   }
@@ -156,6 +201,56 @@ export class Titan {
   get radius(): number {
     return 0.12 * this.height + 0.6;
   }
+
+  /** Cuts to the back of the neck that bring it down. */
+  get cutsNeeded(): number {
+    return cutsToFell(this.height);
+  }
+
+  /** Whether hooks can hold on it and knives cut it: it is there, and standing. */
+  get holds(): boolean {
+    return this.active && this.state !== 'fall' && this.shown > 0.5;
+  }
+
+  /** Seconds from the first wobble until it lies on the ground. */
+  get fallSeconds(): number {
+    return TITAN_CLIP_SECONDS[TITAN_CLIP.fall] * Math.pow(this.size, 0.35);
+  }
+
+  /** How far it is bent down to reach, 0 to 1. */
+  get bend(): number {
+    return this.state === 'reach' && this.now === TITAN_CLIP.reach ? reachBend(this.nowTime) : 0;
+  }
+
+  /** Down on the ground, or most of the way there. */
+  get lying(): boolean {
+    return this.state === 'fall' && this.fallen > 0.5 * this.fallSeconds;
+  }
+
+  /** Remembers a point of its body, which then goes wherever the body goes. */
+  hold(point: Readonly<Vector3>): CarriedPoint {
+    const { shape } = this;
+    const upper = shape.isUpper(this, point);
+    const own = shape.toOwn(this, point, upper, new Vector3());
+    return { where: (out) => shape.toWorld(this, own, upper, out) };
+  }
+}
+
+/** What a knife did. */
+export interface Cut {
+  titan: Titan;
+  /** True if it landed on the back of the neck; otherwise it only glanced off the body. */
+  neck: boolean;
+  /** True if this cut brought the Titan down. */
+  felled: boolean;
+}
+
+/** Where the back of a neck is, and the way it faces (length 1). */
+export interface Nape {
+  x: number;
+  y: number;
+  z: number;
+  facing: { x: number; y: number; z: number };
 }
 
 export interface TitanReport {
@@ -181,6 +276,9 @@ export interface TitanSighting {
 export class TitanSystem implements SimulationSystem {
   readonly name = 'titans';
   readonly titans: Titan[];
+  private readonly shapes: readonly TitanShape[];
+  private readonly own = new Vector3();
+  private readonly world = new Vector3();
   /** Where the viewer's eyes are. */
   readonly viewer = { x: 0, y: 0, z: 0 };
   /** The player's body while one is played, otherwise null. */
@@ -191,6 +289,8 @@ export class TitanSystem implements SimulationSystem {
   onCatch: ((titan: Titan) => void) | null = null;
   /** Called for every foot that comes down within hearing. */
   onFootstep: ((titan: Titan, distance: number) => void) | null = null;
+  /** Called when a falling Titan's knees, and then its body, come down on the ground. */
+  onFall: ((titan: Titan, distance: number, part: 'knees' | 'body') => void) | null = null;
   private outsiders: Bystander[] = [];
   private lookIn = 0;
   private routes = 0;
@@ -205,12 +305,17 @@ export class TitanSystem implements SimulationSystem {
     private readonly clock: SimulationClock,
     private readonly seed: string,
   ) {
-    this.titans = Array.from({ length: MOST_TITANS }, (_, id) => {
-      const figure = hashText(`titan figure/${seed}/${id}`) % figures.length;
-      const colour = hashText(`titan colour/${seed}/${id}`) % TITAN_COLOURS.length;
-      return new Titan(id, figure, colour, figures[figure], seed);
-    });
+    this.shapes = figures.map((figure) => new TitanShape(figure));
+    this.titans = Array.from({ length: MOST_TITANS }, (_, id) => this.createTitan(id, 0));
     this.lastClock = clock.elapsedSeconds;
+  }
+
+  private createTitan(id: number, generation: number): Titan {
+    const name = generation === 0 ? `${id}` : `${id}/${generation}`;
+    const { figures, seed } = this;
+    const figure = hashText(`titan figure/${seed}/${name}`) % figures.length;
+    const colour = hashText(`titan colour/${seed}/${name}`) % TITAN_COLOURS.length;
+    return new Titan(id, figure, colour, this.shapes[figure], seed, generation);
   }
 
   /** How many Titans roam on a day of the world. */
@@ -235,7 +340,7 @@ export class TitanSystem implements SimulationSystem {
   nearestTo(x: number, z: number): number {
     let nearest = Infinity;
     for (const titan of this.titans) {
-      if (titan.active && titan.shown > 0) nearest = Math.min(nearest, Math.hypot(titan.x - x, titan.z - z));
+      if (titan.active && titan.shown > 0 && titan.state !== 'fall') nearest = Math.min(nearest, Math.hypot(titan.x - x, titan.z - z));
     }
     return nearest;
   }
@@ -274,6 +379,13 @@ export class TitanSystem implements SimulationSystem {
     this.routes = 1;
     for (const titan of this.titans) if (titan.active) this.update(titan, realSeconds);
     this.keepApart();
+    // Another one comes in the place of each that fell, a while later and out of sight.
+    const count = this.countOn(this.day);
+    this.titans.forEach((titan, i) => {
+      if (titan.active || titan.returnIn <= 0) return;
+      titan.returnIn = Math.max(0, titan.returnIn - realSeconds);
+      if (titan.returnIn === 0 && i < count) this.arrive(titan, false);
+    });
   }
 
   // ---- Coming and going ---------------------------------------------------------------
@@ -283,6 +395,7 @@ export class TitanSystem implements SimulationSystem {
     for (const titan of this.titans) {
       titan.active = false;
       titan.shown = 0;
+      titan.returnIn = 0;
     }
     this.muster(true);
   }
@@ -292,7 +405,7 @@ export class TitanSystem implements SimulationSystem {
     const count = this.countOn(this.day);
     this.titans.forEach((titan, i) => {
       if (i < count && !titan.active) this.arrive(titan, atOnce);
-      else if (i >= count && titan.active && titan.state !== 'leave') this.leave(titan);
+      else if (i >= count && titan.active && titan.state !== 'leave' && titan.state !== 'fall') this.leave(titan);
     });
   }
 
@@ -322,6 +435,10 @@ export class TitanSystem implements SimulationSystem {
       land.somewhere(random, (x, z) => away(x, z) > 250);
     if (!spot) return;
     titan.active = true;
+    titan.returnIn = 0;
+    titan.cuts = 0;
+    titan.flinch = 0;
+    titan.fallen = 0;
     titan.x = spot.x;
     titan.z = spot.z;
     titan.y = land.groundAt(spot.x, spot.z);
@@ -349,6 +466,11 @@ export class TitanSystem implements SimulationSystem {
 
   private update(titan: Titan, seconds: number): void {
     const away = Math.hypot(titan.x - this.viewer.x, titan.z - this.viewer.z);
+    if (titan.state === 'fall') {
+      this.fall(titan, seconds, away);
+      return;
+    }
+    titan.flinch = Math.max(0, titan.flinch - seconds / FLINCH_SECONDS);
     if (titan.state === 'leave') {
       if (away > UNSEEN || titan.shown < 1) titan.shown -= seconds / FADE_SECONDS;
       if (titan.shown <= 0) {
@@ -365,7 +487,9 @@ export class TitanSystem implements SimulationSystem {
       this.notice(titan);
     }
     const before = { x: titan.x, z: titan.z };
-    switch (titan.state) {
+    // A cut stops it in its tracks for a moment.
+    if (titan.flinch > 0.3) this.standStill(titan, seconds);
+    else switch (titan.state) {
       case 'rest':
         this.standStill(titan, seconds);
         titan.timer -= seconds;
@@ -435,17 +559,22 @@ export class TitanSystem implements SimulationSystem {
       for (let j = i + 1; j < titans.length; j += 1) {
         const b = titans[j];
         if (!b.active) continue;
+        // One that fell stays where it lies; the other steps round it.
+        const aLies = a.state === 'fall';
+        const bLies = b.state === 'fall';
+        if (aLies && bLies) continue;
         const dx = b.x - a.x;
         const dz = b.z - a.z;
         const distance = Math.hypot(dx, dz);
         const room = a.radius + b.radius + 1.5;
         if (distance >= room) continue;
-        const push = (room - distance) / 2 / Math.max(1e-6, distance);
-        const [px, pz] = distance < 1e-6 ? [room / 2, 0] : [dx * push, dz * push];
-        a.x -= px;
-        a.z -= pz;
-        b.x += px;
-        b.z += pz;
+        const push = (room - distance) / Math.max(1e-6, distance);
+        const [px, pz] = distance < 1e-6 ? [room, 0] : [dx * push, dz * push];
+        const aShare = aLies ? 0 : bLies ? 1 : 0.5;
+        a.x -= px * aShare;
+        a.z -= pz * aShare;
+        b.x += px * (1 - aShare);
+        b.z += pz * (1 - aShare);
       }
     }
   }
@@ -544,7 +673,7 @@ export class TitanSystem implements SimulationSystem {
 
   /** About twice a second: is there anybody to follow? */
   private notice(titan: Titan): void {
-    if (titan.state === 'reach' || titan.state === 'leave' || titan.shown < 0.5) return;
+    if (titan.state === 'reach' || titan.state === 'leave' || titan.shown < 0.5 || titan.flinch > 0) return;
     if (titan.followsPlayer) return;
     const player = this.calm > 0 ? null : this.playerOutside();
     if (player) {
@@ -723,6 +852,141 @@ export class TitanSystem implements SimulationSystem {
     return Math.hypot(body.x - titan.x, body.z - titan.z) < 0.15 * titan.height + 1;
   }
 
+  // ---- Fighting -------------------------------------------------------------------------
+
+  /** Where the back of a Titan's neck is now, also while it reaches down. */
+  napeOf(titan: Titan, out: Nape = { x: 0, y: 0, z: 0, facing: { x: 0, y: 0, z: 0 } }): Nape {
+    const { shape } = titan;
+    const { neck } = shape.measures;
+    const point = shape.toWorld(titan, this.own.set(0, neck.y + NAPE_UP, neck.z - NAPE_BACK), true, this.world);
+    out.x = point.x;
+    out.y = point.y;
+    out.z = point.z;
+    const facing = shape.directionToWorld(titan, this.own.set(0, 0, -1), true, this.world);
+    out.facing.x = facing.x;
+    out.facing.y = facing.y;
+    out.facing.z = facing.z;
+    return out;
+  }
+
+  /**
+   * Keeps a body out of the Titans: whoever is inside one is pushed out, and nobody moves
+   * further in. Changes the body's velocity for the next step.
+   * @param centres middles of balls that make up the body
+   */
+  fend(centres: readonly Vector3[], radius: number, velocity: Vector3, seconds: number): void {
+    for (const titan of this.titans) {
+      // While it sinks to its knees, it is in the way of nobody; once down, it is again.
+      if (!titan.active || titan.shown < 0.5 || (titan.state === 'fall' && !titan.lying)) continue;
+      const [first] = centres;
+      if (Math.hypot(first.x - titan.x, first.z - titan.z) > 0.4 * titan.height + radius + 2) continue;
+      if (first.y > titan.y + 1.1 * titan.height || first.y < titan.y - 3) continue;
+      const forwardX = -Math.sin(titan.yaw) * titan.speed;
+      const forwardZ = -Math.cos(titan.yaw) * titan.speed;
+      for (const centre of centres) {
+        titan.shape.overlap(titan, centre, radius, (out, depth) => {
+          // How fast the body moves away from the Titan's skin, the Titan's own walk taken away.
+          const away = velocity.dot(out) - (forwardX * out.x + forwardZ * out.z);
+          const wanted = Math.min(FEND_SPEED, (0.5 * depth) / seconds);
+          if (away < wanted) velocity.addScaledVector(out, wanted - away);
+        });
+      }
+    }
+  }
+
+  /**
+   * A knife cuts from the wielder's shoulders to where the blade reaches. A cut that passes
+   * the back of the neck of a standing Titan, by somebody behind it, counts; one that meets a
+   * Titan anywhere else glances off. Townspeople are never cut.
+   * @param wielder where the stroke starts; leave out for a cut at one point
+   * @returns what it met, or null if only air
+   */
+  cut(blade: Body, wielder: Body = blade): Cut | null {
+    let best: Titan | null = null;
+    let bestDistance = Infinity;
+    let glanced: Titan | null = null;
+    const nape: Nape = { x: 0, y: 0, z: 0, facing: { x: 0, y: 0, z: 0 } };
+    const strokeX = blade.x - wielder.x;
+    const strokeY = blade.y - wielder.y;
+    const strokeZ = blade.z - wielder.z;
+    const stroke = strokeX * strokeX + strokeY * strokeY + strokeZ * strokeZ;
+    for (const titan of this.titans) {
+      if (!titan.holds) continue;
+      this.napeOf(titan, nape);
+      // Where the stroke comes nearest the nape...
+      const fromX = nape.x - wielder.x;
+      const fromY = nape.y - wielder.y;
+      const fromZ = nape.z - wielder.z;
+      const along = stroke > 1e-9 ? Math.min(1, Math.max(0, (fromX * strokeX + fromY * strokeY + fromZ * strokeZ) / stroke)) : 0;
+      const distance = Math.hypot(strokeX * along - fromX, strokeY * along - fromY, strokeZ * along - fromZ);
+      // ...and whether the one who cuts is behind the neck.
+      const apart = Math.hypot(fromX, fromY, fromZ);
+      const behind = -(fromX * nape.facing.x + fromY * nape.facing.y + fromZ * nape.facing.z) / Math.max(apart, 1e-6);
+      if (distance < KNIFE_REACH + NECK_THICKNESS * titan.size && (behind > FROM_BEHIND || apart < 0.3)) {
+        if (distance < bestDistance) {
+          best = titan;
+          bestDistance = distance;
+        }
+      } else if (!glanced && this.touches(titan, blade)) {
+        glanced = titan;
+      }
+    }
+    if (!best) return glanced && { titan: glanced, neck: false, felled: false };
+    const titan = best;
+    titan.cuts += 1;
+    titan.flinch = 1;
+    if (titan.cuts >= titan.cutsNeeded) {
+      this.fell(titan);
+      return { titan, neck: true, felled: true };
+    }
+    // Startled out of reaching, it turns to find whoever did it.
+    const player = this.calm > 0 ? null : this.playerOutside();
+    if (player && !titan.followsPlayer) this.startFollowing(titan, player, true);
+    else if (titan.state === 'reach') {
+      titan.state = titan.following ? 'follow' : 'rest';
+      titan.timer = 3;
+    }
+    return { titan, neck: true, felled: false };
+  }
+
+  /** Whether a point is on or just beside a Titan's body. */
+  private touches(titan: Titan, point: Body): boolean {
+    const across = Math.hypot(point.x - titan.x, point.z - titan.z);
+    return across < titan.radius + 1.2 && point.y > titan.y - 0.5 && point.y < titan.y + titan.height + 0.5;
+  }
+
+  private fell(titan: Titan): void {
+    this.stopFollowing(titan);
+    titan.state = 'fall';
+    titan.fallen = 0;
+    titan.way = null;
+    titan.toWall = false;
+  }
+
+  /** Sinks down, lies still, fades away; then another takes its place some minutes later. */
+  private fall(titan: Titan, seconds: number, away: number): void {
+    const before = titan.fallen / titan.fallSeconds;
+    titan.fallen += seconds;
+    const share = titan.fallen / titan.fallSeconds;
+    for (const [moment, part] of [[FALL_KNEES, 'knees'], [FALL_BODY, 'body']] as const) {
+      if (before < moment && share >= moment && away < 1500) this.onFall?.(titan, away, part);
+    }
+    titan.speed *= Math.exp(-6 * seconds);
+    titan.flinch = 0;
+    const share2 = 1 - Math.exp(-3 * seconds);
+    titan.headYaw -= titan.headYaw * share2;
+    titan.headPitch -= titan.headPitch * share2;
+    titan.y = this.land.groundAt(titan.x, titan.z);
+    this.play(titan, seconds, away);
+    if (titan.fallen < titan.fallSeconds + LIES_SECONDS) return;
+    titan.shown -= seconds / FADE_SECONDS;
+    if (titan.shown > 0) return;
+    const index = this.titans.indexOf(titan);
+    const next = this.createTitan(titan.id, titan.generation + 1);
+    next.returnIn = titan.random.range(RETURN_LEAST, RETURN_MOST);
+    this.titans[index] = next;
+  }
+
   // ---- Moving --------------------------------------------------------------------------
 
   private standStill(titan: Titan, seconds: number): void {
@@ -788,7 +1052,7 @@ export class TitanSystem implements SimulationSystem {
     const { stride } = this.figures[titan.figure];
     const round = (clip: TitanClip): number => {
       if (clip === TITAN_CLIP.walk) return (titan.speed * seconds) / (stride * titan.size);
-      if (clip === TITAN_CLIP.reach) return 0;
+      if (clip === TITAN_CLIP.reach || clip === TITAN_CLIP.fall) return 0;
       return seconds / (TITAN_CLIP_SECONDS[clip] * Math.pow(titan.size, 0.4));
     };
     const step = round(titan.now);
@@ -798,10 +1062,17 @@ export class TitanSystem implements SimulationSystem {
     titan.nowTime = (titan.nowTime + step) % 1;
     titan.beforeTime = (titan.beforeTime + round(titan.before)) % 1;
     if (titan.now === TITAN_CLIP.reach) titan.nowTime = Math.min(0.9999, titan.reached / titan.reachSeconds);
-    titan.change = Math.min(1, titan.change + seconds / 0.7);
+    if (titan.now === TITAN_CLIP.fall) titan.nowTime = Math.min(FALL_LAST, titan.fallen / titan.fallSeconds);
+    titan.change = Math.min(1, titan.change + seconds / (titan.state === 'fall' ? 0.35 : 0.7));
     const clip: TitanClip =
-      titan.state === 'reach' ? TITAN_CLIP.reach : titan.speed > 0.15 ? TITAN_CLIP.walk : TITAN_CLIP.stand;
-    if (clip === titan.now || (titan.change < 1 && clip !== TITAN_CLIP.reach)) return;
+      titan.state === 'fall'
+        ? TITAN_CLIP.fall
+        : titan.state === 'reach'
+          ? TITAN_CLIP.reach
+          : titan.speed > 0.15
+            ? TITAN_CLIP.walk
+            : TITAN_CLIP.stand;
+    if (clip === titan.now || (titan.change < 1 && clip !== TITAN_CLIP.reach && clip !== TITAN_CLIP.fall)) return;
     titan.before = titan.now;
     titan.beforeTime = titan.nowTime;
     titan.now = clip;
@@ -825,7 +1096,10 @@ export class TitanSystem implements SimulationSystem {
     } else if (titan.state === 'wall') {
       pitch = 0.45;
     }
-    const share = ease(1.5, seconds);
+    // A cut makes the head jerk down and aside.
+    pitch -= 0.55 * titan.flinch;
+    yaw += 0.3 * titan.flinch * (titan.cuts % 2 === 0 ? 1 : -1);
+    const share = ease(titan.flinch > 0 ? 9 : 1.5, seconds);
     titan.headYaw += (yaw - titan.headYaw) * share;
     titan.headPitch += (pitch - titan.headPitch) * share;
     // The feet follow the slope of the ground under them.
@@ -837,21 +1111,27 @@ export class TitanSystem implements SimulationSystem {
 
   // ---- For others who ask ----------------------------------------------------------------
 
-  /** The first Titan on a line of sight. */
-  firstOnRay(origin: Vector3, direction: Vector3, reach: number): TitanSighting | null {
+  /**
+   * The first Titan on a line of sight.
+   * @param direction length 1
+   * @param standing leaves out those that fell, as hooks do
+   */
+  firstOnRay(origin: Vector3, direction: Vector3, reach: number, standing = false): TitanSighting | null {
     let best: Titan | null = null;
     let nearest = reach;
-    const flat = Math.hypot(direction.x, direction.z);
     for (const titan of this.titans) {
-      if (!titan.active || titan.shown < 0.5) continue;
-      const dx = titan.x - origin.x;
-      const dz = titan.z - origin.z;
-      const distance = flat > 1e-4 ? (dx * direction.x + dz * direction.z) / (flat * flat) : origin.y - titan.y - titan.height;
-      if (distance <= 0 || distance >= nearest) continue;
-      const missX = dx - direction.x * distance;
-      const missZ = dz - direction.z * distance;
-      const y = origin.y + direction.y * distance - titan.y;
-      if (Math.hypot(missX, missZ) > titan.radius + 0.4 || y < -0.5 || y > titan.height + 0.3) continue;
+      if (!titan.active || titan.shown < 0.5 || (standing && !titan.holds)) continue;
+      // First a ball around the whole body, as when it is drawn.
+      const middleY = titan.y + 0.5 * titan.height;
+      const toX = titan.x - origin.x;
+      const toY = middleY - origin.y;
+      const toZ = titan.z - origin.z;
+      const along = toX * direction.x + toY * direction.y + toZ * direction.z;
+      const ball = 0.8 * titan.height + 1;
+      if (along < -ball || along - ball > nearest) continue;
+      if (toX * toX + toY * toY + toZ * toZ - along * along > ball * ball) continue;
+      const distance = titan.shape.meet(titan, origin, direction);
+      if (distance >= nearest) continue;
       best = titan;
       nearest = distance;
     }
@@ -866,6 +1146,7 @@ export class TitanSystem implements SimulationSystem {
       follow: titan.followsPlayer ? 'following you' : 'watching a farmer',
       reach: 'reaching down',
       leave: 'walking away',
+      fall: titan.fallen < titan.fallSeconds ? 'falling' : 'lying still',
     };
     const text = doing[titan.state];
     return text.charAt(0).toUpperCase() + text.slice(1);

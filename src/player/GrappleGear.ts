@@ -9,12 +9,28 @@ import { GRAVITY } from '../physics/PhysicsManager';
  * again, so the wearer swings around the hook. Gas winds faster and gives a push in the air.
  */
 
+/** Something that moves and takes a hook that bit it along, such as a Titan. */
+export interface Carrier {
+  /** False once a hook can hold on it no longer; the hook then lets go. */
+  readonly holds: boolean;
+  /** Remembers a point of it, as it is now. */
+  hold(point: Readonly<Vector3>): CarriedPoint;
+}
+
+/** A point of something that moves. */
+export interface CarriedPoint {
+  /** Where the point is now. */
+  where(out: Vector3): Vector3;
+}
+
 /** What a hook meets along a line. */
 export interface HookTarget {
   /** Metres from where the line starts. */
   distance: number;
-  /** False where a hook cannot hold, such as the smooth skin of a Titan. */
+  /** False where a hook cannot hold. */
   grips: boolean;
+  /** What moves and takes the hook along, or null (also if left out) for what stays put. */
+  carrier?: Carrier | null;
   /**
    * Height of a top that the wearer can climb onto from this hook: the surface itself when it
    * faces up, such as a roof or the walkway of the wall, or the top just above a wall's face.
@@ -145,6 +161,9 @@ export class Hook {
   length = 0;
   /** The button was pressed while the hook was still coming back. */
   wanted = false;
+  /** What the hook bit, if it moves, and where on it. */
+  carrier: Carrier | null = null;
+  private carried: CarriedPoint | null = null;
   private readonly direction = new Vector3();
   private distance = 0;
   private out = 0;
@@ -161,6 +180,8 @@ export class Hook {
     this.front = aim.front;
     this.climbing = false;
     this.climbed = false;
+    this.carrier = this.grips ? aim.carrier : null;
+    this.carried = this.carrier?.hold(aim.point) ?? null;
     this.direction.subVectors(aim.point, reels);
     this.distance = this.direction.length();
     this.direction.divideScalar(Math.max(1e-6, this.distance));
@@ -174,12 +195,16 @@ export class Hook {
   /** Lets go: the reel winds the hook back in. */
   release(): void {
     if (this.state === 'flying' || this.state === 'holding') this.state = 'returning';
+    this.carrier = null;
+    this.carried = null;
   }
 
   /** Puts the hook straight back on its reel, as when the wearer is moved somewhere else. */
   stow(): void {
     this.state = 'stowed';
     this.wanted = false;
+    this.carrier = null;
+    this.carried = null;
   }
 
   /**
@@ -187,6 +212,15 @@ export class Hook {
    * @returns true at the moment the hook reaches its target
    */
   advance(seconds: number, reels: Vector3): boolean {
+    if (this.carrier && (this.state === 'flying' || this.state === 'holding')) {
+      // What it bit moves, and takes the hook along; once it can hold no more, the hook comes free.
+      if (this.carrier.holds) this.carried?.where(this.target);
+      else {
+        this.state = 'returning';
+        this.carrier = null;
+        this.carried = null;
+      }
+    }
     if (this.state === 'flying') {
       this.out = Math.min(this.distance, this.out + HOOK_SPEED * seconds);
       this.head.copy(this.target).addScaledVector(this.direction, this.out - this.distance);
@@ -227,6 +261,8 @@ export interface Aim {
   front: number;
   /** Level direction straight into the face there, or null (`HookTarget.inwards`). */
   inwards: Vector3 | null;
+  /** What moves and would take the hook along, or null. */
+  carrier: Carrier | null;
 }
 
 /** The hooks, the wires and the gas of the grapple gear, worn by the player. */
@@ -303,6 +339,7 @@ export class GrappleGear {
       ledge: found?.ledge ?? null,
       front: found?.front ?? 0,
       inwards: found?.inwards ?? null,
+      carrier: found?.carrier ?? null,
     };
   }
 

@@ -136,7 +136,7 @@ export class HUD {
     const keys =
       this.mode === 'observe'
         ? 'W A S D fly, Q and E down and up, wheel for speed, click to inspect, B to become the player where you point'
-        : `W A S D walk, Shift run, Space jump. Hold the left or right mouse button (or Q, E) to fire a hook; Space reels in, Shift gives gas. ${
+        : `W A S D walk, Shift run, Space jump. Hold the left or right mouse button (or Q, E) to fire a hook; Space reels in, Shift gives gas. F or the middle button slashes. ${
             view === 'third' ? 'Wheel moves the camera, C for first person' : 'C for third person'
           }, V to leave the body`;
     setText(this.hint, this.captured ? keys : `Click the world to look around. ${keys}`);
