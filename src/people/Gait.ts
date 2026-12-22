@@ -115,10 +115,31 @@ export function swingLift({ run, speed }: Gait, progress: number): number {
   return mix(walk, running, run);
 }
 
-/** How far a swinging foot has travelled between its two steps. */
+/**
+ * How far a swinging foot has travelled between its two steps. A runner's foot leaves the
+ * ground slowly and is still moving forwards when it lands, a little slower than the body:
+ * it does not reach far ahead and wait there with a straight leg.
+ */
 export function swingTravel({ run }: Gait, progress: number): number {
-  const smooth = progress * progress * (3 - 2 * progress);
-  return mix(mix(progress, smooth, 0.62), smooth, run * 0.7);
+  const p = progress;
+  const smooth = p * p * (3 - 2 * p);
+  const walking = mix(p, smooth, 0.62);
+  // Starts at a tenth of the average speed and lands at half of it.
+  const running = smooth + 0.1 * (p * p * p - 2 * p * p + p) + 0.5 * (p * p * p - p * p);
+  return mix(walking, running, run);
+}
+
+/**
+ * The least a swinging knee bends, in degrees, from push-off (0) to the next touch (1), from
+ * the usual findings of gait laboratories. Runners fold the leg under the body as soon as
+ * the foot leaves the ground and keep the knee bent while reaching for the next step;
+ * walkers bend it to clear the ground. A leg that locks straight in the air looks wooden.
+ */
+const WALKING_FOLD: Curve = [[0, 20], [0.08, 42], [0.2, 56], [0.32, 58], [0.45, 45], [0.6, 25], [0.75, 8], [1, 0]];
+const RUNNING_FOLD: Curve = [[0, 15], [0.07, 50], [0.18, 85], [0.3, 108], [0.45, 112], [0.6, 85], [0.73, 52], [0.86, 30], [0.95, 24], [1, 20]];
+
+export function swingFold({ run }: Gait, progress: number): number {
+  return Math.max(0, mix(sampleCurve(WALKING_FOLD, progress), sampleCurve(RUNNING_FOLD, progress), run)) * DEGREES;
 }
 
 export { DEGREES };

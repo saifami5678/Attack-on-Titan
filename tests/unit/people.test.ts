@@ -247,6 +247,47 @@ describe('walking and running', () => {
     }
   });
 
+  it('bends the knees as people do: folded in the air, nearly straight under the weight', () => {
+    const knee = (motion: HumanMotion, side: number): number => {
+      const name = side === 0 ? 'left' : 'right';
+      const [hip, bend, ankle] = ['thigh', 'shin', 'foot'].map((bone) => motion.skeleton.places[motion.skeleton.number(`${name}_${bone}`)]);
+      const thigh = bend.clone().sub(hip).normalize();
+      const shin = ankle.clone().sub(bend).normalize();
+      return Math.acos(Math.min(1, thigh.dot(shin))) / DEGREES;
+    };
+    for (const character of CHARACTERS) {
+      // Running: never a straight leg in the air, the heel high behind in mid-swing, and
+      // still a bent knee just before the foot lands.
+      let straightest = Infinity;
+      let folded = 0;
+      let landing = Infinity;
+      move(character, 5.1, 6, (motion) => {
+        motion.footwork.feet.forEach((foot, side) => {
+          if (foot.planted) return;
+          const angle = knee(motion, side);
+          if (foot.progress > 0.05 && foot.progress < 0.97) straightest = Math.min(straightest, angle);
+          if (foot.progress > 0.3 && foot.progress < 0.5) folded = Math.max(folded, angle);
+          if (foot.progress > 0.88 && foot.progress < 0.97) landing = Math.min(landing, angle);
+        });
+      });
+      expect(straightest, `${character}: the straightest running leg in the air`).toBeGreaterThan(15);
+      expect(folded, `${character}: the running knee in mid-swing`).toBeGreaterThan(90);
+      expect(landing, `${character}: the running knee before landing`).toBeGreaterThan(15);
+      // Walking: the swinging knee bends to clear the ground; the standing one is almost
+      // straight while the body passes over it.
+      let swing = 0;
+      let standing = Infinity;
+      move(character, 1.5, 6, (motion) => {
+        motion.footwork.feet.forEach((foot, side) => {
+          if (!foot.planted) swing = Math.max(swing, knee(motion, side));
+          else if (!motion.footwork.feet[1 - side].planted) standing = Math.min(standing, knee(motion, side));
+        });
+      });
+      expect(swing, `${character}: the walking knee in the swing`).toBeGreaterThan(50);
+      expect(standing, `${character}: the walking knee under the weight`).toBeLessThan(10);
+    }
+  });
+
   it("keeps a runner's feet apart, so that the legs never cross", () => {
     for (const character of CHARACTERS) {
       let closest = Infinity;

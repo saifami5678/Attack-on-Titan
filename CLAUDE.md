@@ -127,7 +127,11 @@ addresses that start with `/`.
   `Footwork` locks each foot to a spot in the world while it carries weight, `HumanPose`
   and `PoseSolver` bend the joints to reach those spots. Body frame: X left, Y up, Z forward.
   Steps come quicker while a standing leg is stretched (`Footwork.strain`, reported by
-  `HumanMotion`), so that turns and braking never turn into lunges.
+  `HumanMotion`), so that turns and braking never turn into lunges. A swinging leg bends at
+  least as far as `swingFold` says (gait-laboratory knee angles): runners fold the leg under
+  the body after push-off and land with a bent knee instead of reaching with a locked one,
+  and a walker stands almost straight on the supporting leg in mid-stance (`placeHips`).
+  Check changes with `people.test.ts` ('bends the knees as people do') and side pictures.
 - **Stairs are two things.** Bodies, cameras and rays meet a smooth ramp; feet find hidden
   step blocks (`onlyForFeet` in `Solids.ts`, collision group `FOOTING` in
   `PhysicsManager.ts`). Queries that are not about feet must pass `SOLID_SEARCH`.

@@ -1,6 +1,6 @@
-import { Vector3 } from 'three';
+import { Euler, Quaternion, Vector3 } from 'three';
 import { Footwork, footDirection, turned, type GroundProbe, type Walker } from './Footwork';
-import { DEGREES, gaitAt, smoothstep, type Gait } from './Gait';
+import { DEGREES, gaitAt, smoothstep, swingFold, type Gait } from './Gait';
 import { HumanPose, setArm } from './HumanPose';
 import type { HumanSkeleton } from './HumanSkeleton';
 import { PoseSolver } from './PoseSolver';
@@ -52,6 +52,10 @@ export class HumanMotion {
   private readonly swimming = new HumanPose();
   private readonly riding = new HumanPose();
   private readonly previousVelocity = new Vector3();
+  private readonly pelvisTurn = new Quaternion();
+  private readonly pelvisAngles = new Euler();
+  private readonly hipJoint = new Vector3();
+  private readonly fromHip = new Vector3();
   /** Smoothed acceleration, in the body's own directions. */
   private readonly push = new Vector3();
   private medium: Medium = 'ground';
@@ -306,6 +310,7 @@ export class HumanMotion {
     const wading = smoothstep(0.35, 1, input.waterDepth);
     this.placeFeet(input, run);
     this.placeHips(seconds, input, gait, step, pace, sway + shift * 0.022 * still);
+    this.foldSwingingLegs(gait, pace);
 
     // ---- Chest and head --------------------------------------------------------
     pose.chest.yaw = Math.cos(step) * (4.5 + 6.5 * run) * DEGREES * pace + look.yaw * (0.28 * still + 0.1);
@@ -385,6 +390,10 @@ export class HumanMotion {
     const running = this.footing + this.standingHips - 0.058 - 0.036 * bounce - soft;
     let height = walking + (running - walking) * run;
     const wanted = height;
+    // In mid-stance a walker stands almost straight on the supporting leg, so the hips rise
+    // as high as that leg allows and sink between the steps: about 4 cm up and down in all.
+    // Whether a step should come sooner is still judged from the usual height.
+    height += 0.008 * pace * (1 - run);
     const longest = skeleton.legLength * 0.996;
     let strain = 0;
     pose.legs.forEach(({ ankle }, i) => {
@@ -403,6 +412,30 @@ export class HumanMotion {
     height = Math.max(this.standingHips * 0.45, height - this.crouch);
     this.hipHeight += (height - this.hipHeight) * ease(height < this.hipHeight ? 32 : 18, seconds);
     pose.hips.set(sway, this.hipHeight, -0.012 + 0.03 * run);
+  }
+
+  /**
+   * A swinging leg bends at least as far as `swingFold` says. Where the path of the foot
+   * would ask for a straighter leg, the ankle is drawn in towards the hip, which folds the
+   * leg under the body after push-off and keeps the knee bent while reaching forwards.
+   */
+  private foldSwingingLegs(gait: Gait, pace: number): void {
+    const { pose, skeleton, footwork } = this;
+    if (!footwork.moving) return;
+    this.pelvisTurn.setFromEuler(this.pelvisAngles.set(pose.pelvis.pitch, pose.pelvis.yaw, pose.pelvis.roll, 'YXZ'));
+    pose.legs.forEach((leg, i) => {
+      const foot = footwork.feet[i];
+      if (foot.planted) return;
+      const least = swingFold(gait, foot.progress) * pace;
+      if (least <= 0) return;
+      const { hip, thighLength: a, shinLength: b } = skeleton.legs[i];
+      // The hip joint, as the pose will place it.
+      const from = this.hipJoint.copy(hip).sub(skeleton.hipCentre).applyQuaternion(this.pelvisTurn).add(pose.hips);
+      const way = this.fromHip.copy(leg.ankle).sub(from);
+      const longest = Math.sqrt(a * a + b * b + 2 * a * b * Math.cos(least));
+      const length = way.length();
+      if (length > longest) leg.ankle.copy(from).addScaledVector(way, longest / length);
+    });
   }
 
   /** In the air: knees drawn up at first, then legs that reach for the ground. */
