@@ -1,7 +1,8 @@
 // @ts-expect-error The app itself runs in a browser, so the types of Node.js are not installed.
 import { readFileSync } from 'node:fs';
 import { beforeAll, describe, expect, it } from 'vitest';
-import { CLIP } from '../../src/people/Clips';
+import { DEFAULT_SETTINGS } from '../../src/core/Configuration';
+import { CLIP, TITAN_WALKING_SPEED } from '../../src/people/Clips';
 import { Population } from '../../src/people/town/Population';
 import { FIGURES, dutyAt } from '../../src/people/town/Residents';
 import { planTownLife, type TownLife } from '../../src/people/town/TownLife';
@@ -10,7 +11,14 @@ import { generateTerrain, sampleHeight } from '../../src/world/TerrainGenerator'
 import { settleLand, type Landscape } from '../../src/world/landscape/Landscape';
 import { SeededRandom } from '../../src/world/WorldSeed';
 import { TitanLand } from '../../src/titans/TitanLand';
-import { MOST_TITANS, TitanSystem, type Titan, type TitanFigure } from '../../src/titans/TitanSystem';
+import {
+  FEWEST_TITANS,
+  FOLLOW_PACE,
+  MOST_TITANS,
+  TitanSystem,
+  type Titan,
+  type TitanFigure,
+} from '../../src/titans/TitanSystem';
 import { GATE_ROOM } from '../../src/titans/WallShape';
 
 /**
@@ -263,18 +271,25 @@ describe('the Titans', () => {
     expect(found).toBeGreaterThan(11);
   });
 
-  it('are the same Titans for the same world, three to eight of them each day', () => {
+  it('are the same Titans for the same world, ten to twenty of them each day, none faster than a running person', () => {
     const one = new TitanSystem(titanLand, TITAN_FIGURES, createClock(9), SEED);
     const two = new TitanSystem(titanLand, TITAN_FIGURES, createClock(9), SEED);
     expect(one.titans.map(({ height, figure, colour }) => [height, figure, colour])).toEqual(
       two.titans.map(({ height, figure, colour }) => [height, figure, colour]),
     );
+    const running = DEFAULT_SETTINGS.walkSpeed * DEFAULT_SETTINGS.sprintMultiplier;
     for (const titan of one.titans) {
-      expect(titan.height).toBeGreaterThanOrEqual(4);
-      expect(titan.height).toBeLessThanOrEqual(15);
+      expect(titan.height).toBeGreaterThanOrEqual(5);
+      expect(titan.height).toBeLessThanOrEqual(22);
+      expect(titan.walkSpeed * FOLLOW_PACE).toBeLessThan(running);
     }
+    // The biggest that could ever be, in the figure that is shortest as made, is still slower.
+    const shortest = Math.min(...TITAN_FIGURES.map(({ height }) => height));
+    expect(TITAN_WALKING_SPEED * Math.sqrt(22 / shortest) * 0.9 * FOLLOW_PACE).toBeLessThan(running);
+    const heights = one.titans.map(({ height }) => height).sort((a, b) => a - b);
+    console.info(`Titans of this world: ${heights.map((height) => height.toFixed(0)).join(', ')} m tall`);
     for (let day = 0; day < 40; day += 1) {
-      expect(one.countOn(day)).toBeGreaterThanOrEqual(3);
+      expect(one.countOn(day)).toBeGreaterThanOrEqual(FEWEST_TITANS);
       expect(one.countOn(day)).toBeLessThanOrEqual(MOST_TITANS);
     }
   });
@@ -290,11 +305,24 @@ describe('the Titans', () => {
     let most = 0;
     let lastPlaces = titans.titans.map(({ x, z }) => ({ x, z }));
     let reachedForPeople = 0;
+    // Titans within a kilometre of the wall, where somebody on top of it can see them.
+    let nearWall = 0;
+    let atWall = 0;
+    let sheltered = 0;
+    let outdoors = 0;
+    let samples = 0;
     runFor(30 * 60, 0.1, world, () => {
       const active = titans.titans.filter(({ active }) => active);
       fewest = Math.min(fewest, active.length);
       most = Math.max(most, active.length);
+      samples += 1;
+      sheltered += population.report.sheltered;
+      if (samples % 10 === 0) {
+        outdoors += 10 * population.people.filter((person) => person.shown > 0.3 && !wall.isInside(person.x, person.z)).length;
+      }
       for (const titan of active) {
+        if (titan.shown > 0.5 && wall.outsideBy(titan.x, titan.z) < 1000) nearWall += 1;
+        if (titan.state === 'wall') atWall += 1;
         expect(wall.outsideBy(titan.x, titan.z)).toBeGreaterThan(titan.wallClearance - 0.5);
         expect(wall.gateDistance(titan.x, titan.z)).toBeGreaterThan(GATE_ROOM - 0.5);
         if (titan.state === 'reach') reachedForPeople += 1;
@@ -309,10 +337,15 @@ describe('the Titans', () => {
       lastPlaces = titans.titans.map(({ x, z }) => ({ x, z }));
     });
     console.info(
-      `Titans: ${fewest} to ${most} at once, walked ${walked.toFixed(0)} m in all; closest to a townsperson outside: ${closestToPeople.toFixed(0)} m; sheltered now: ${population.report.sheltered}`,
+      `Titans: ${fewest} to ${most} at once, walked ${walked.toFixed(0)} m in all; closest to a townsperson outside: ${closestToPeople.toFixed(0)} m; ` +
+        `within 1 km of the wall: ${(nearWall / samples).toFixed(1)} on average, ${(atWall / samples).toFixed(1)} standing at it; ` +
+        `townspeople sheltering: ${(sheltered / samples).toFixed(1)} on average, out at work beyond the wall: ${(outdoors / samples).toFixed(1)}`,
     );
-    expect(fewest).toBeGreaterThanOrEqual(3);
+    expect(fewest).toBeGreaterThanOrEqual(FEWEST_TITANS);
     expect(most).toBeLessThanOrEqual(MOST_TITANS);
+    // Most of them keep near the town, where they can be seen from the wall.
+    expect(nearWall / samples).toBeGreaterThan(0.6 * fewest);
+    expect(atWall / samples).toBeGreaterThan(1);
     expect(walked).toBeGreaterThan(1000);
     expect(reachedForPeople).toBe(0);
     expect(closestToPeople).toBeGreaterThan(20);

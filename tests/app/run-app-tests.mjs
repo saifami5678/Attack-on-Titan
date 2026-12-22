@@ -671,7 +671,7 @@ const nearestTitan = () =>
 await check('Titans roam outside the walls, and one can be seen and inspected', async () => {
   const titan = await nearestTitan();
   expect(titan, 'there is no Titan in the land');
-  expect(titan.count >= 3 && titan.count <= 8, `${titan.count} Titans are in the land`);
+  expect(titan.count >= 10 && titan.count <= 20, `${titan.count} Titans are in the land`);
   // Hold the world still, then look at the Titan from in front of it.
   await page.evaluate(() => window.titanWorld.engine.clock.setPaused(true));
   const away = 2.2 * titan.height + 8;

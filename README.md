@@ -44,13 +44,17 @@ faster on small computers.
   Nine different figures wear clothes in many colours. You cannot walk through them, and in
   Observe mode a click on a person says who they are and what they are doing.
 
-- **Titans:** three to eight giants roam the land outside the walls; each day of the world
-  brings a different number. They are 4 to 15 metres tall, smooth and unclothed like shop
+- **Titans:** ten to twenty giants roam the land outside the walls; each day of the world
+  brings a different number. They are drawn to the town, so most of them stay within about
+  800 metres of the wall. They are 5 to 22 metres tall, smooth and unclothed like shop
   mannequins, in five original body shapes and five skin colours. They wander across the
-  meadows, rest, and now and then come to stand at the wall and stare up at it. They never
-  get past the wall, and they keep well away from the two gates. Their footsteps are deep
-  thuds that carry far. Farmers run indoors when a Titan comes within about 260 metres and
-  stay there until it has gone; no Titan ever touches a townsperson.
+  meadows, rest, and often come to stand at the wall and stare up at it. They never get
+  past the wall, and they keep well away from the two gates. The wall is 30 metres high, so
+  they cannot be seen from the streets: climb the stairs to the top of the wall, or fly up
+  with the grapple gear, to look out over them, and go to the outer edge and look down to
+  see those standing at its foot. Their footsteps are deep thuds that carry
+  far. Farmers run indoors when a Titan comes within about 260 metres and stay there until
+  it has gone; no Titan ever touches a townsperson.
 
   A Titan that sees you outside the walls (about 130 metres in the open, much less among
   trees) follows you and reaches down for you. Running away works: the fastest Titans are

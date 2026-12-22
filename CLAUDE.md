@@ -164,8 +164,11 @@ addresses that start with `/`.
 - **Titans** (`src/titans`). `TitanLand` judges the land in 16 m squares (slopes over a
   giant's stride, deep water, the densest forest, farm buildings, the wall and the space
   before the gates are closed; small cut-off pockets are closed too) and finds ways with A*.
-  `TitanSystem` keeps three to eight of them (`countOn(day)`), each with fixed looks per
-  seed; they come and go more than 700 m from the viewer. States: rest, roam, wall, follow,
+  `TitanSystem` keeps ten to twenty of them (`countOn(day)`), 5 to 22 m tall, each with
+  fixed looks per seed; they come and go more than 700 m from the viewer (when the world
+  opens, anywhere beyond 250 m, fading in, some already at the wall), and mostly keep
+  within `GATHER` (800 m) outside the wall, where they can be seen from its top. Even the
+  biggest follows slower than the player runs (tested). States: rest, roam, wall, follow,
   reach, leave. They move on real seconds, like the townspeople. `WallShape.keepOut` and
   `keepFromGates` are applied after every move, and Titans never come closer than
   `keepsFromPeople` to a townsperson outside the walls; townspeople there run indoors

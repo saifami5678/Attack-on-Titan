@@ -329,14 +329,21 @@ export class TitanLand {
     return null;
   }
 
-  /** A random open spot within a ring around a point, or null. */
-  near(random: SeededRandom, x: number, z: number, nearest: number, furthest: number): { x: number; z: number } | null {
+  /** A random open spot within a ring around a point that passes a test, or null. */
+  near(
+    random: SeededRandom,
+    x: number,
+    z: number,
+    nearest: number,
+    furthest: number,
+    test: (x: number, z: number) => boolean = () => true,
+  ): { x: number; z: number } | null {
     for (let attempt = 0; attempt < 60; attempt += 1) {
       const angle = random.range(-Math.PI, Math.PI);
       const distance = random.range(nearest, furthest);
       const px = x + Math.sin(angle) * distance;
       const pz = z + Math.cos(angle) * distance;
-      if (this.isOpen(px, pz)) return { x: px, z: pz };
+      if (this.isOpen(px, pz) && test(px, pz)) return { x: px, z: pz };
     }
     return null;
   }

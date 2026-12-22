@@ -408,7 +408,7 @@ export class SoundSystem {
     if (!context || !worldBus || titanThuds.length === 0) return;
     const index = pickOther(titanThuds.length, this.lastPick.get('titan') ?? -1, random.next());
     this.lastPick.set('titan', index);
-    const big = smoothstep(4, 15, height);
+    const big = smoothstep(5, 20, height);
     playOnce(context, worldBus, {
       buffer: titanThuds[index],
       level: 0.55 + 0.45 * big,

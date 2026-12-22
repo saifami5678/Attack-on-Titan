@@ -13,9 +13,13 @@ import type { SimulationSystem } from '../simulation/SimulationManager';
 import { SeededRandom, hashText } from '../world/WorldSeed';
 import type { TitanLand, Way } from './TitanLand';
 
-/** The most Titans that roam the land at once; each day brings between three and this many. */
-export const MOST_TITANS = 8;
-const FEWEST_TITANS = 3;
+/** The most Titans that roam the land at once; each day brings between the fewest and this many. */
+export const MOST_TITANS = 20;
+export const FEWEST_TITANS = 10;
+/** Titans are drawn to the people in the town: most keep within this many metres outside the wall. */
+const GATHER = 800;
+/** Share of a Titan's walks that end at the wall, staring up at it. */
+const WALL_VISITS = 0.4;
 /** Titans come and go this far from the viewer, where the haze hides them. */
 const UNSEEN = 700;
 /** How far a Titan sees somebody in the open, and among trees. */
@@ -23,6 +27,8 @@ const SIGHT = 130;
 const SIGHT_IN_FOREST = 45;
 /** Titans notice townspeople outside the walls within this distance, but never touch them. */
 const NOTICES_PEOPLE = 160;
+/** A Titan following somebody walks this many times faster than when it wanders. */
+export const FOLLOW_PACE = 1.25;
 /** Seconds that a Titan keeps looking for somebody it lost sight of. */
 const SEARCHES = 8;
 /** A clock that jumps by more seconds than this was set by hand. */
@@ -125,9 +131,10 @@ export class Titan {
     seed: string,
   ) {
     this.random = new SeededRandom(hashText(`titan/${seed}/${id}`));
-    // Mostly between six and eleven metres; a few small ones and a few giants.
+    // Half of them between eight and seventeen metres; a few small ones and a few of over
+    // twenty. Even the biggest walks slower than a running person (see the tests).
     const pick = new SeededRandom(hashText(`titan looks/${seed}/${id}`));
-    this.height = 4 + 11 * Math.pow(pick.next(), 1.25);
+    this.height = 5 + 17 * Math.pow(pick.next(), 1.3);
     this.size = this.height / shape.height;
     this.walkSpeed = TITAN_WALKING_SPEED * Math.sqrt(this.size) * 0.9;
     this.reachSeconds = TITAN_CLIP_SECONDS[TITAN_CLIP.reach] * Math.pow(this.size, 0.4);
@@ -289,25 +296,47 @@ export class TitanSystem implements SimulationSystem {
     });
   }
 
+  /**
+   * Puts a Titan in the land. When the world opens or the clock is set (`atOnce`), Titans
+   * may be anywhere around the town and some already stand at the wall; those near the
+   * viewer fade in. Later ones arrive where the viewer cannot see them.
+   */
   private arrive(titan: Titan, atOnce: boolean): void {
     const { land, viewer } = this;
+    const { random } = titan;
     const awayFromPeople = (x: number, z: number): boolean =>
       this.outsiders.every((person) => Math.hypot(person.x - x, person.z - z) > 300);
-    const spot =
-      land.somewhere(titan.random, (x, z) => Math.hypot(x - viewer.x, z - viewer.z) > UNSEEN && awayFromPeople(x, z)) ??
-      land.somewhere(titan.random, (x, z) => Math.hypot(x - viewer.x, z - viewer.z) > 250);
+    const away = (x: number, z: number): number => Math.hypot(x - viewer.x, z - viewer.z);
+    const furthest = atOnce ? 250 : UNSEEN;
+    const free = (x: number, z: number): boolean => away(x, z) > furthest && awayFromPeople(x, z);
+    let spot: { x: number; z: number } | null = null;
+    let atWall = false;
+    if (atOnce && random.next() < WALL_VISITS) {
+      spot = this.wallPoint(titan, random.range(-Math.PI, Math.PI));
+      if (spot && !free(spot.x, spot.z)) spot = null;
+      atWall = spot !== null;
+    }
+    spot ??=
+      land.somewhere(random, (x, z) => free(x, z) && this.gathered(x, z)) ??
+      land.somewhere(random, free) ??
+      land.somewhere(random, (x, z) => away(x, z) > 250);
     if (!spot) return;
     titan.active = true;
     titan.x = spot.x;
     titan.z = spot.z;
     titan.y = land.groundAt(spot.x, spot.z);
-    titan.yaw = titan.random.range(-Math.PI, Math.PI);
+    titan.yaw = random.range(-Math.PI, Math.PI);
     titan.speed = 0;
-    titan.shown = atOnce && Math.hypot(spot.x - viewer.x, spot.z - viewer.z) > UNSEEN ? 1 : 0;
+    titan.shown = atOnce && away(spot.x, spot.z) > UNSEEN ? 1 : 0;
     titan.now = TITAN_CLIP.stand;
     titan.change = 1;
     this.stopFollowing(titan);
-    this.rest(titan, titan.random.range(0, 20));
+    if (atWall) {
+      titan.yaw = this.towardsWall(titan);
+      this.standAtWall(titan, null);
+    } else {
+      this.rest(titan, random.range(0, 20));
+    }
   }
 
   private leave(titan: Titan): void {
@@ -432,23 +461,38 @@ export class TitanSystem implements SimulationSystem {
 
   private standAtWall(titan: Titan, lookAt: Body | null): void {
     titan.state = 'wall';
-    titan.timer = titan.random.range(12, 25);
+    titan.timer = titan.random.range(40, 110);
     titan.way = null;
     titan.toWall = false;
     titan.lookAt = lookAt;
   }
 
-  /** Chooses somewhere to go: often a meadow some way off, sometimes the wall. */
+  /** Whether a spot lies in the land around the town where most Titans keep. */
+  private gathered(x: number, z: number): boolean {
+    return this.land.wall.outsideBy(x, z) < GATHER;
+  }
+
+  /**
+   * Chooses somewhere to go: often a meadow some way off in the land around the town,
+   * sometimes the wall. A Titan that has strayed further away comes back towards the town.
+   */
   private wander(titan: Titan, awayFromWall = false): void {
     const { land } = this;
     const { random } = titan;
     let goal: { x: number; z: number } | null = null;
     let toWall = false;
-    if (!awayFromWall && random.next() < 0.3) {
+    if (!awayFromWall && random.next() < WALL_VISITS) {
       goal = this.wallPoint(titan);
       toWall = goal !== null;
     }
-    goal ??= land.near(random, titan.x, titan.z, awayFromWall ? 350 : 200, 900);
+    const nearest = awayFromWall ? 350 : 200;
+    if (!goal && this.gathered(titan.x, titan.z)) {
+      goal = land.near(random, titan.x, titan.z, nearest, 900, (x, z) => this.gathered(x, z));
+    } else if (!goal) {
+      const out = land.wall.outsideBy(titan.x, titan.z);
+      goal = land.near(random, titan.x, titan.z, nearest, 900, (x, z) => land.wall.outsideBy(x, z) < out - 150);
+    }
+    goal ??= land.near(random, titan.x, titan.z, nearest, 900);
     if (!this.plan(titan, goal)) {
       this.rest(titan, 2 + random.next() * 3);
       return;
@@ -457,12 +501,15 @@ export class TitanSystem implements SimulationSystem {
     titan.toWall = toWall;
   }
 
-  /** A point just outside the wall, nearest to a random direction from the town. */
-  private wallPoint(titan: Titan): { x: number; z: number } | null {
+  /**
+   * A point just outside the wall, on one side of the town: by default the Titan's own.
+   * @param side direction from the middle of the town, 0 towards +Z, positive towards +X
+   */
+  private wallPoint(titan: Titan, side = Math.atan2(titan.x - this.land.wall.middle.x, titan.z - this.land.wall.middle.z)): { x: number; z: number } | null {
     const { wall } = this.land;
     const { middle } = wall;
     for (let attempt = 0; attempt < 8; attempt += 1) {
-      const angle = titan.random.range(-Math.PI, Math.PI);
+      const angle = side + titan.random.range(-0.9, 0.9);
       const far = { x: middle.x + Math.sin(angle) * 3000, z: middle.z + Math.cos(angle) * 3000 };
       const on = wall.nearest(far.x, far.z);
       const point = wall.keepOut(on.x, on.z, 30 + titan.random.next() * 12);
@@ -589,7 +636,7 @@ export class TitanSystem implements SimulationSystem {
       titan.handChecked = false;
       return;
     }
-    const pace = titan.walkSpeed * 1.25;
+    const pace = titan.walkSpeed * FOLLOW_PACE;
     const close = distance < 40 + titan.height;
     if (close || this.land.isClear(titan.x, titan.z, target.x, target.z)) {
       titan.way = null;
