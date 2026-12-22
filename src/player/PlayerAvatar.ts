@@ -1,4 +1,4 @@
-import { Vector3, type Object3D, type Texture } from 'three';
+import { Vector3, type Object3D, type Texture, type Vector4 } from 'three';
 import type { View } from '../core/Configuration';
 import type { Character } from '../people/Characters';
 import { turned, type GroundProbe } from '../people/Footwork';
@@ -222,6 +222,11 @@ export class PlayerAvatar {
       }
       this.lastDepth = depth;
     }
+  }
+
+  /** How the room around the body lights it: see HumanUniforms.uRoom. */
+  set roomLight(light: Vector4) {
+    this.parts.uniforms.uRoom.value.copy(light);
   }
 
   /** The head is hidden from the one who looks out of it. Its shadow stays. */

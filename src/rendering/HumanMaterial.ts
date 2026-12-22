@@ -1,13 +1,18 @@
-import { DoubleSide, MeshStandardMaterial, Vector3, type IUniform, type Texture } from 'three';
+import { DoubleSide, MeshStandardMaterial, Vector3, Vector4, type IUniform, type Texture } from 'three';
 import { applyWorldShading, replaceOnce, type WorldUniforms } from './WorldShading';
 
 export interface HumanUniforms extends Record<string, IUniform> {
   /** Height of the feet in the world, how high the clothes are wet, and how wet they are. */
   uWet: IUniform<Vector3>;
+  /**
+   * Indoors: the light of the room's fire or lantern (xyz), and the share of the sky's light
+   * that reaches the body through doors and windows (w, 1 outdoors).
+   */
+  uRoom: IUniform<Vector4>;
 }
 
 export function createHumanUniforms(): HumanUniforms {
-  return { uWet: { value: new Vector3(0, 0, 0) } };
+  return { uWet: { value: new Vector3(0, 0, 0) }, uRoom: { value: new Vector4(0, 0, 0, 1) } };
 }
 
 /** Numbers given to each surface by tools/build-human.mjs: skin 0, cloth 1, leather 2, hair 3, eye 4, lash 5. */
@@ -15,6 +20,7 @@ const FRAGMENT_FUNCTIONS = /* glsl */ `
 uniform sampler2D uHumanColour;
 uniform sampler2D uHumanDetail;
 uniform vec3 uWet;
+uniform vec4 uRoom;
 varying vec2 vPicture;
 varying float vStuff;
 float humanSkin = 0.0;
@@ -84,11 +90,14 @@ export function createHumanMaterial(
       '#include <aomap_fragment>',
       /* glsl */ `
 	{
+		// Indoors only some of the sky's light gets in; street lamps stay outside, the room's own light is there.
+		reflectedLight.indirectDiffuse *= uRoom.w;
+		reflectedLight.indirectSpecular *= uRoom.w;
 		// Light that enters skin comes out again nearby, reddened. It softens the edge of shadows on a face.
 		float facing = dot( normal, normalize( ( viewMatrix * vec4( uLightDirection, 0.0 ) ).xyz ) );
 		float scattered = max( 0.0, ( facing + 0.4 ) / 1.4 ) - max( 0.0, facing );
 		reflectedLight.indirectDiffuse += diffuseColor.rgb * uLightColour * worldSunlight * scattered * skin * vec3( 0.12, 0.035, 0.02 );
-		reflectedLight.indirectDiffuse += diffuseColor.rgb * ( lampLight( vWorldPoint, 1.0 ) + streetBounce( 0.5 ) );
+		reflectedLight.indirectDiffuse += diffuseColor.rgb * ( ( lampLight( vWorldPoint, 1.0 ) + streetBounce( 0.5 ) ) * uRoom.w + uRoom.xyz );
 	}`,
     );
     shader.fragmentShader = fragment;

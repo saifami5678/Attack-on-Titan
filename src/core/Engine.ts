@@ -3,6 +3,7 @@ import { SoundSystem, type SoundStatus } from '../audio/SoundSystem';
 import { InputManager, type TapAction } from '../input/InputManager';
 import { PhysicsManager, initialisePhysics } from '../physics/PhysicsManager';
 import { PeopleBodies } from '../physics/PeopleBodies';
+import { HouseRooms } from '../physics/HouseRooms';
 import { TreeTrunks } from '../physics/TreeTrunks';
 import type { Medium } from '../people/HumanMotion';
 import { Embodiment, type Look } from '../player/Embodiment';
@@ -62,6 +63,10 @@ export interface EngineStatus {
   solidRocks: number;
   solidBuildingParts: number;
   solidTrunks: number;
+  /** Houses near the player whose ground floor can be walked into. */
+  houseRooms: number;
+  /** True while the view is inside a house. */
+  indoors: boolean;
   generationMilliseconds: number;
   environmentMilliseconds: number;
   simulationSteps: number;
@@ -121,6 +126,13 @@ const ABOVE_WATER = 0.35;
 const CATCH = { dark: 1.2, move: 1.4, wake: 2.2, light: 4.2 };
 /** Seconds between checks of what a hook fired now would meet, for the mark in the middle of the view. */
 const AIM_SECONDS = 0.1;
+/**
+ * Indoors the eyes get used to the dimmer light: the picture becomes this much brighter
+ * again (1 doubles it). Coming in they adapt slowly, going out quickly, as eyes do.
+ */
+const INDOOR_BRIGHTENING = 1.8;
+const ADAPT_IN = 1.2;
+const ADAPT_OUT = 3;
 /** Height of the shoulders above the feet, where a slash starts. */
 const SHOULDERS = 1.4;
 /** Degrees that the view widens at the highest speeds of the gear, so that speed is felt. */
@@ -147,6 +159,9 @@ export class Engine {
   private readonly sharpness = new AdaptiveResolution();
   private physics: PhysicsManager | null = null;
   private trunks: TreeTrunks | null = null;
+  private rooms: HouseRooms | null = null;
+  /** How far the eyes have got used to the dim light indoors: 0 outdoors, 1 adapted. */
+  private indoorEyes = 0;
   /** Townspeople near the player, made solid. */
   private people: PeopleBodies | null = null;
   private player: PlayerController | null = null;
@@ -268,6 +283,8 @@ export class Engine {
       this.physics = new PhysicsManager();
       this.world.addToPhysics(this.physics);
       this.trunks = new TreeTrunks(this.physics, this.world.treeIndex);
+      const { houses } = this.world;
+      this.rooms = houses ? new HouseRooms(this.physics, houses) : null;
       this.people = new PeopleBodies(this.physics);
 
       const start = this.world.findStartingPlace();
@@ -303,6 +320,7 @@ export class Engine {
       }
       this.caughtSeconds = -1;
       this.trunks.update(start.position.x, start.position.z);
+      this.rooms?.update(start.position.x, start.position.z);
       // The first step registers all solid objects so nothing can be fallen through.
       this.physics.step(1 / 60);
       this.rig.yaw = start.yaw;
@@ -395,8 +413,9 @@ export class Engine {
       this.events.emit('notice', 'There is no land there. Point at the ground inside the region.');
       return;
     }
-    // Trees become solid only near the player, so do that before looking for room to stand.
+    // Trees and rooms become solid only near the player, so do that before looking for room to stand.
     this.trunks?.update(spot.x, spot.z);
+    this.rooms?.update(spot.x, spot.z);
     physics.step(1 / 60);
     player.teleport(physics.findRoom(spot, player.bodyCollider));
     this.gear?.stow();
@@ -638,6 +657,7 @@ export class Engine {
     this.physics.step(seconds);
     const { x, z } = this.player.position;
     this.trunks?.update(x, z);
+    this.rooms?.update(x, z);
     this.player.keepAbove(this.world.heightAt(x, z));
     this.physicsMilliseconds =
       this.physicsMilliseconds * 0.95 + (performance.now() - started) * 0.05;
@@ -663,6 +683,11 @@ export class Engine {
     this.rig.setClearance(
       this.currentMode === 'observe' && ground !== null ? this.eye.y - ground : 1,
     );
+    const indoors = this.world.isIndoors(this.eye.x, this.eye.y, this.eye.z) ? 1 : 0;
+    const adapting = indoors > this.indoorEyes ? ADAPT_IN : ADAPT_OUT;
+    this.indoorEyes += (indoors - this.indoorEyes) * (1 - Math.exp(-adapting * seconds));
+    // Doors open for the player's body, as long as somebody plays it.
+    this.world.doorWalker = this.currentMode === 'play' ? (this.player?.position ?? null) : null;
     this.world.update(
       seconds,
       this.rig.camera,
@@ -682,7 +707,8 @@ export class Engine {
       this.world.scene,
       this.rig.camera,
       {
-        exposure: lighting.exposure * (1 - this.blackout),
+        // Eyes get used to a dim room by day; at night the room's own fire is the brightest light.
+        exposure: lighting.exposure * (1 - this.blackout) * (1 + INDOOR_BRIGHTENING * this.indoorEyes * (1 - nightAmount)),
         night: nightAmount,
         // At night, too, the land would otherwise be lost against a moonlit sky.
         relief: Math.max(lighting.relief, nightAmount * 0.55),
@@ -827,6 +853,7 @@ export class Engine {
     const place = this.world.findSafePlace();
     if (!player || !physics || !place) return;
     this.trunks?.update(place.position.x, place.position.z);
+    this.rooms?.update(place.position.x, place.position.z);
     player.teleport(physics.findRoom(place.position, player.bodyCollider));
     this.gear?.stow();
     this.knives?.stop();
@@ -870,6 +897,8 @@ export class Engine {
       solidRocks: this.physics?.solidRocks ?? 0,
       solidBuildingParts: this.physics?.solidBuildingParts ?? 0,
       solidTrunks: this.trunks?.count ?? 0,
+      houseRooms: this.rooms?.count ?? 0,
+      indoors: this.world.isIndoors(this.eye.x, this.eye.y, this.eye.z),
       generationMilliseconds: this.world.generationMilliseconds,
       environmentMilliseconds: this.world.environmentMilliseconds,
       simulationSteps: this.simulation.stepCount,

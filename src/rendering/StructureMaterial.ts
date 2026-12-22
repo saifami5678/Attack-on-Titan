@@ -19,6 +19,10 @@ export interface StructureUniforms extends Record<string, IUniform> {
 
 const VERTEX_DECLARATIONS = /* glsl */ `
 attribute vec4 aLook;
+#ifdef PLACED_APART
+	// Doors drawn apart from their house take its colours from where the house stands.
+	attribute vec2 aStandsAt;
+#endif
 varying vec4 vLook;
 varying vec2 vPhotoUv;
 varying vec3 vTint;
@@ -33,6 +37,7 @@ vec3 paintFor( float surface, float tone, vec3 chance ) {
 		return tone > 2.5 ? vec3( 1.62, 1.55, 1.46 ) : stone;
 	}
 	if ( surface < 2.5 ) {
+		if ( tone > 2.5 ) return vec3( 1.32, 1.28, 1.2 ) * ( 0.9 + chance.y * 0.12 );
 		float pick = chance.x * 7.0;
 		vec3 paint = pick < 2.0 ? vec3( 0.56, 0.5, 0.4 )
 			: pick < 3.0 ? vec3( 0.5, 0.37, 0.2 )
@@ -57,7 +62,7 @@ vec3 paintFor( float surface, float tone, vec3 chance ) {
 			: pick < 5.0 ? vec3( 0.85, 0.9, 0.7 )
 			: vec3( 1.1, 1.0, 0.95 );
 	}
-	if ( surface > 7.5 ) {
+	if ( surface > 7.5 && surface < 8.5 ) {
 		float pick = fract( chance.x * 7.0 + tone * 0.37 ) * 4.0;
 		return pick < 1.0 ? vec3( 0.36, 0.07, 0.05 )
 			: pick < 2.0 ? vec3( 0.42, 0.33, 0.17 )
@@ -74,6 +79,7 @@ uniform sampler2DArray uStructureColour;
 uniform sampler2DArray uStructureDetail;
 uniform vec3 uStructureTints[ ${STRUCTURE_LAYERS.length} ];
 uniform float uLitWindows;
+uniform float uMotionTime;
 varying vec4 vLook;
 varying vec2 vPhotoUv;
 varying vec3 vTint;
@@ -112,6 +118,8 @@ const FADE_TEST = /* glsl */ `
  * One material for everything people built: stone, plaster, timber, tiles, glass, iron and cloth.
  * @param fading for copies changing shape (see FADE_DECLARATIONS); leaving pixels out costs
  *   speed, so only those copies use it
+ * @param placedApart for parts drawn apart from their building, such as doors that open: each
+ *   copy then names where its building stands in an attribute `aStandsAt`
  */
 export function createStructureMaterial(
   uniforms: WorldUniforms,
@@ -119,10 +127,12 @@ export function createStructureMaterial(
   own: StructureUniforms,
   rich: boolean,
   fading = false,
+  placedApart = false,
 ): MeshStandardMaterial | MeshLambertMaterial {
   const material = rich
     ? new MeshStandardMaterial({ roughness: 1, metalness: 0 })
     : new MeshLambertMaterial();
+  if (placedApart) material.defines = { PLACED_APART: '' };
   const photographs: Record<string, IUniform> = {
     uStructureColour: { value: textures.colour },
     uStructureDetail: { value: textures.detail },
@@ -133,8 +143,9 @@ export function createStructureMaterial(
     applyWorldShading(shader, uniforms, {
       fragmentFunctions: `uniform vec3 uAmbientColour;\n${FRAGMENT_FUNCTIONS}`,
       airFromVertex: !rich,
-      // Rooftops stand above the shadows that houses throw on the ground.
-      sunlight: 'sunlightReaching( vWorldPoint, smoothstep( 3.0, 8.0, vAboveGround.x ) )',
+      // Rooftops stand above the shadows that houses throw on the ground. Rooms are inside those
+      // shadows, so there only the sharp shadow map says where sunlight falls in at a window.
+      sunlight: 'sunlightReaching( vWorldPoint, max( smoothstep( 3.0, 8.0, vAboveGround.x ), indoors ) )',
     });
     Object.assign(shader.uniforms, photographs, own);
 
@@ -147,7 +158,10 @@ export function createStructureMaterial(
 	${fading ? 'vFade = aFade;' : ''}
 	vLook = aLook;
 	vPhotoUv = uv;
-	#ifdef USE_INSTANCING
+	#if defined( PLACED_APART )
+		vec2 standsAt = aStandsAt;
+		vec3 placed = ( instanceMatrix * vec4( position, 1.0 ) ).xyz;
+	#elif defined( USE_INSTANCING )
 		vec2 standsAt = instanceMatrix[ 3 ].xz;
 		vec3 placed = ( instanceMatrix * vec4( position, 1.0 ) ).xyz;
 	#else
@@ -170,6 +184,8 @@ export function createStructureMaterial(
       '#include <map_fragment>',
       /* glsl */ `
 	float surfaceLayer = floor( vLook.x + 0.5 );
+	// Rooms are marked by the number that tells lit windows apart, which nothing else uses.
+	float indoors = surfaceLayer > 4.5 && surfaceLayer < 5.5 ? 0.0 : step( 0.5, vLook.w );
 	float openness = vLook.z;
 	float surfaceRoughness = 0.9;
 	vec2 lean = vec2( 0.0 );
@@ -189,7 +205,7 @@ export function createStructureMaterial(
 			float weathered = vTint.r > 1.2 ? 0.4 : 1.0;
 			stuff *= mix( 1.0, 0.72, smoothstep( 0.48, 0.8, streak ) * smoothstep( 1.0, 9.0, above ) * weathered );
 			stuff *= mix( 1.0, ( 0.78 + patches.r * 0.4 ) * ( 0.74 + stains.b * 0.52 ), weathered );
-			overgrown = smoothstep( 0.5, 0.8, patches.g + 0.3 * ( 1.0 - smoothstep( 0.0, 5.0, above ) ) ) * ( 1.0 - smoothstep( 2.0, 9.0, above ) ) * 0.6 * weathered;
+			overgrown = smoothstep( 0.5, 0.8, patches.g + 0.3 * ( 1.0 - smoothstep( 0.0, 5.0, above ) ) ) * ( 1.0 - smoothstep( 2.0, 9.0, above ) ) * 0.6 * weathered * ( 1.0 - indoors );
 		} else if ( surfaceLayer > 1.5 && surfaceLayer < 2.5 ) {
 			// Lime wash hides most of the photo's colour; dirt splashes up from the street.
 			float grey = dot( stuff, vec3( 0.3, 0.6, 0.1 ) );
@@ -198,11 +214,11 @@ export function createStructureMaterial(
 			stuff *= 0.84 + patches.r * 0.32;
 		} else if ( surfaceLayer > 2.5 && surfaceLayer < 3.5 ) {
 			stuff *= 0.62 + patches.r * 0.8;
-			overgrown = smoothstep( 0.52, 0.78, patches.g + ( photo.a - 0.5 ) * 0.2 ) * 0.5;
+			overgrown = smoothstep( 0.52, 0.78, patches.g + ( photo.a - 0.5 ) * 0.2 ) * 0.5 * ( 1.0 - indoors );
 		}
 		diffuseColor.rgb = mix( stuff * vTint, vec3( 0.066, 0.07, 0.034 ) * ( 0.65 + photo.a * 0.7 ), overgrown );
 		// Splashes of mud on the lowest part of every wall.
-		float mud = ( 1.0 - smoothstep( 0.1, 0.9, above + ( patches.b - 0.5 ) * 0.7 ) ) * step( surfaceLayer, 2.5 );
+		float mud = ( 1.0 - smoothstep( 0.1, 0.9, above + ( patches.b - 0.5 ) * 0.7 ) ) * step( surfaceLayer, 2.5 ) * ( 1.0 - indoors );
 		diffuseColor.rgb = mix( diffuseColor.rgb, vec3( 0.085, 0.07, 0.052 ), mud * 0.55 );
 		lean = detail.xy * 2.0 - 1.0;
 		surfaceRoughness = detail.z;
@@ -230,12 +246,24 @@ export function createStructureMaterial(
 		diffuseColor.rgb = vec3( 0.026, 0.025, 0.024 );
 		surfaceRoughness = 0.55;
 	} else if ( surfaceLayer < 7.5 ) {
-		diffuseColor.rgb = vec3( 0.3, 0.27, 0.2 );
+		// Indoors an unlit lantern's glass looks dark against the whitewash.
+		diffuseColor.rgb = mix( vec3( 0.3, 0.27, 0.2 ), vec3( 0.06, 0.055, 0.045 ), indoors );
 		ownLight = vec3( 1.0, 0.5, 0.17 ) * uLampPower * 0.11;
-	} else {
+	} else if ( surfaceLayer < 8.5 ) {
 		float weave = texture2D( uNoise, vPhotoUv * 0.9 ).g;
 		float stripe = step( 0.5, fract( vPhotoUv.x * 1.6 ) );
 		diffuseColor.rgb = mix( vTint, vec3( 0.46, 0.42, 0.34 ), stripe ) * ( 0.75 + weave * 0.4 );
+	} else if ( surfaceLayer < 9.5 ) {
+		// Embers glow brightest in their middle, and brighten and fade as air reaches them.
+		vec2 spot = vWorldPoint.xz * 3.1;
+		float heat = texture2D( uNoise, spot + vec2( 0.13, 0.07 ) * uMotionTime ).r * texture2D( uNoise, spot * 0.37 - vec2( 0.05, 0.11 ) * uMotionTime ).g;
+		diffuseColor.rgb = vec3( 0.04, 0.035, 0.03 );
+		ownLight = vec3( 1.0, 0.32, 0.07 ) * smoothstep( 0.12, 0.5, heat ) * 0.06;
+	} else {
+		float strands = texture2D( uNoise, vPhotoUv * vec2( 2.7, 0.35 ) ).r;
+		float grain = texture2D( uNoise, vPhotoUv * 1.9 ).g;
+		diffuseColor.rgb = mix( vec3( 0.36, 0.28, 0.13 ), vec3( 0.58, 0.48, 0.25 ), strands ) * ( 0.75 + grain * 0.4 );
+		if ( vLook.y > 0.5 ) diffuseColor.rgb = mix( diffuseColor.rgb, vec3( 0.3, 0.25, 0.18 ), 0.7 );
 	}`,
     );
     if (rich) {
@@ -272,12 +300,17 @@ export function createStructureMaterial(
 	reflectedLight.indirectDiffuse *= openness;
 	reflectedLight.indirectSpecular *= openness;
 	reflectedLight.indirectDiffuse += diffuseColor.rgb * openness * streetBounce( 1.0 - 0.6 * smoothstep( 4.0, 14.0, above ) );
-	reflectedLight.indirectDiffuse += diffuseColor.rgb * lampLight( vWorldPoint, above );
+	// Street lamps do not shine through walls. Indoors at night the room's fire or lantern
+	// burns instead, brightest close by (the part of the mark above 1), and flickers a little.
+	reflectedLight.indirectDiffuse += diffuseColor.rgb * lampLight( vWorldPoint, above ) * ( 1.0 - indoors );
+	float nearLamp = clamp( vLook.w - 1.0, 0.0, 1.0 );
+	float flicker = 0.94 + 0.06 * sin( uMotionTime * 9.3 ) * sin( uMotionTime * 5.1 + 1.7 );
+	reflectedLight.indirectDiffuse += diffuseColor.rgb * vec3( 0.04, 0.024, 0.011 ) * uLampPower * ( 0.35 + uLitWindows ) * ( 0.02 + 1.2 * nearLamp * sqrt( nearLamp ) ) * flicker * indoors;
 	totalEmissiveRadiance += ownLight;`,
     );
     shader.fragmentShader = fragment;
   };
-  material.name = fading ? 'Structure changing shape' : 'Structure';
-  material.customProgramCacheKey = () => `structure-${rich ? 'rich' : 'plain'}${fading ? '-fading' : ''}`;
+  material.name = fading ? 'Structure changing shape' : placedApart ? 'Doors' : 'Structure';
+  material.customProgramCacheKey = () => `structure-${rich ? 'rich' : 'plain'}${fading ? '-fading' : ''}${placedApart ? '-apart' : ''}`;
   return material;
 }

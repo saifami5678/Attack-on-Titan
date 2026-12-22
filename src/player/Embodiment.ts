@@ -1,4 +1,4 @@
-import { Vector3 } from 'three';
+import { Vector3, Vector4 } from 'three';
 import type { View } from '../core/Configuration';
 import type { Character } from '../people/Characters';
 import type { GroundSpot } from '../people/Footwork';
@@ -18,6 +18,10 @@ const INSIDE_HEAD = 0.24;
 const SWIM_DISTANCE = 0.62;
 /** The view never dips below the surface: the world under water is not drawn. */
 const ABOVE_WATER = 0.14;
+/** Height above the feet where the light on the body is judged. */
+const CHEST = 1.2;
+/** How quickly the light on the body follows a change of room, per second. */
+const ROOM_LIGHT_RATE = 5;
 
 export interface Look {
   yaw: number;
@@ -48,6 +52,8 @@ export class Embodiment {
   private physics: PhysicsManager | null = null;
   private player: PlayerController | null = null;
   private readonly camera = new FollowCamera();
+  private readonly roomLight = new Vector4(0, 0, 0, 1);
+  private readonly roomWanted = new Vector4();
   private knives: Knives | null = null;
 
   constructor(
@@ -116,7 +122,14 @@ export class Embodiment {
 
   /** Moves the drawn body. Runs in every mode, so that nobody freezes when left alone. */
   update(seconds: number, blend: number, look: Look | null, view: View): void {
-    if (this.player) this.avatar?.update(seconds, this.player, blend, look, view);
+    const { avatar, player } = this;
+    if (!avatar || !player) return;
+    avatar.update(seconds, player, blend, look, view);
+    // Indoors the body is lit as the walls around it are; the change eases over a door's width.
+    const { x, y, z } = avatar.object.position;
+    this.world.roomLightOn(x, y + CHEST, z, this.roomWanted);
+    this.roomLight.lerp(this.roomWanted, 1 - Math.exp(-ROOM_LIGHT_RATE * seconds));
+    avatar.roomLight = this.roomLight;
   }
 
   /** Works out where the view belongs while being the player. */

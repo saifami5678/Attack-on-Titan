@@ -12,7 +12,8 @@ export type BuiltThing =
   | 'street lamp'
   | 'well'
   | 'market stall'
-  | 'street furniture';
+  | 'street furniture'
+  | 'furniture';
 
 /**
  * A solid shape for the physics engine: the smallest bulging shape around some corners,
@@ -27,6 +28,11 @@ export interface Solid {
    * drawn on top of a smooth ramp, so that a body glides up while each foot finds a step.
    */
   onlyForFeet?: boolean;
+  /**
+   * Number of the house whose ground floor this block fills, counting the town's houses and
+   * then the country houses. Near the player it gives way to rooms (see HouseRooms).
+   */
+  house?: number;
 }
 
 export type Corner = readonly [number, number, number];

@@ -41,7 +41,10 @@ The owner set the order of Phases 2 to 4; the rest follows the original plan and
    streets and sharper graphics on strong computers; bigger, more numerous and more
    realistic Titans. Fighting Titans was chosen too. Done so far: Pages, hooks and swinging,
    the speed work, more and bigger Titans, and (2026-12-22) fighting with two knives: only a
-   cut to the back of the neck counts, enough cuts fell a Titan, and another comes later.
+   cut to the back of the neck counts, enough cuts fell a Titan, and another comes later;
+   then natural legs when walking and running, and going inside homes (ground floor); then
+   realism: a denser town of four and five storeys near the market, a 40 m wall with grander
+   gatehouses, livelier streets, and sharper pictures on Balanced and High.
    Owner's choices: a caught player fades out and wakes up safe inside the walls, with no gore;
    Titans are original, smooth like mannequins and unclothed; music and sounds are CC0
    recordings.
@@ -80,12 +83,12 @@ addresses that start with `/`.
 | `src/simulation` | Clock, sun and moon positions, the list of simulated systems |
 | `src/world` | Seeds, coordinates, land, rocks, water shapes, trees; `WorldManager.ts` owns the visible world |
 | `src/world/landscape` | The plan of the world: river, lake and streams, town site, streets, houses, roads, farms, forests |
-| `src/world/structures` | Shapes of houses, the great wall, the hall, the bridge and street furniture, plus their solid shapes |
+| `src/world/structures` | Shapes of houses and their ground floors inside (`HouseInteriors.ts`), the great wall, the hall, the bridge and street furniture, plus their solid shapes |
 | `src/rendering` | Sky, clouds, light, ground, grass, rocks, water, trees, buildings, people's skin, final picture, quality presets |
 | `src/people` | Human body and skeleton, walking, running, jumping and swimming movement, feet placement; the townspeople's figures and their baked movements (`Figures.ts`, `CrowdPoses.ts`, `Clips.ts`) |
 | `src/people/town` | Townspeople: who lives where and what they do each hour (`Residents.ts`), the street network (`StreetMap.ts`), things to walk round (`Obstacles.ts`), everybody's movement (`Population.ts`) |
 | `src/titans` | Titans: where they can walk and how they find a way (`TitanLand.ts`), the wall and gates they keep out of (`WallShape.ts`), their solid body (`TitanBody.ts`), their behaviour, cuts and falls (`TitanSystem.ts`); drawn by `src/rendering/TitanDrawing.ts` |
-| `src/physics` | Rapier wrapper; tree trunks become solid only near the player |
+| `src/physics` | Rapier wrapper; tree trunks become solid only near the player, and so do the rooms inside houses (`HouseRooms.ts`) |
 | `src/player` | The walking body, the drawn person, the follow camera, becoming the player, the flying observer; the grapple gear (`GrappleGear.ts` hooks, wires and gas, `HookSearch.ts` what a hook meets, `GearModel.ts` the belt, reels and bottle); its wires are drawn by `src/rendering/GearDrawing.ts`; the two knives (`Knives.ts` the slashes, `KnifeModel.ts` their shape) |
 | `src/audio` | Everything heard: wind made in code, animals, water, footsteps, the knives (made in code, `KnifeSounds.ts`), music (`SoundSystem.ts` connects them) |
 | `src/input`, `src/ui`, `src/storage` | Keys and mouse, menus and panels, saved settings, the kept world (`WorldStore.ts`) and downloads kept in the browser (`Downloads.ts`) |
@@ -167,6 +170,21 @@ addresses that start with `/`.
   of detail (four levels, the coarser ones also for shadows), skinned in the shader
   (`CrowdMaterial.ts`). How many are drawn in detail comes from `preset.crowd`. People
   near the player become solid capsules (`PeopleBodies.ts`), and `Inspector` can name them.
+  Carriers take goods from the stalls to houses all day and neighbours talk on doorsteps,
+  so the streets are never empty. Where a route folds back on itself, `walk` moves the point
+  a walker aims at on ahead; otherwise they would only creep on (a farmer once took 59 s
+  for 29 m).
+- **Town and wall.** `TownPlan.typesAt` chooses house types by district: in the first 42%
+  of the way from the market to the wall the tall types of four and five storeys, then a
+  middle ring, then lower houses by the wall (`TOWN_CENTRE_TYPES` and the others in
+  `HouseTypes.ts`). The walkway is `WALL.height` (40 m) above the smoothed ground. A
+  staircase is one straight flight of about 60 m (`stairRun`), so it goes on the longest of
+  the three sections after each gate. Pale bands (`COURSES`), buttresses, the gatehouse
+  pillars and windows are only drawn: the solid wall stays a plain sloped block, so hooks
+  never catch on decoration.
+- **Final picture** (`PostProcessing.ts`). Without multisampling, FXAA smooths the edges.
+  With it (Balanced, High), the picture is sharpened a little instead (contrast-adaptive,
+  `preset.sharpening`), which also takes away the softness of drawing fewer pixels.
 - **Titans** (`src/titans`). `TitanLand` judges the land in 16 m squares (slopes over a
   giant's stride, deep water, the densest forest, farm buildings, the wall and the space
   before the gates are closed; small cut-off pockets are closed too) and finds ways with A*.
@@ -255,6 +273,26 @@ addresses that start with `/`.
   are chosen again only after the view moves 0.8 m or turns, so everything chosen keeps a
   margin for that (`ViewMargin.ts`), and nothing at the edge of the picture goes missing.
   Tests are in `tests/unit/shapes.test.ts`.
+- **Homes** (ground floor only). `HouseInteriors.ts` plans each house type once, the same
+  every time: rooms divided by inner walls, ways kept free between the doors, furniture
+  along the walls, and one night light per room (the hearth's fire, or a lantern hung over
+  the middle). Its shape is drawn only within `INSIDE_REACH` (5 m) of the viewer, as a
+  sudden finest level of `InstancedParts` without a fade, and kept while a door is open.
+  Surfaces indoors are marked by `aLook.w` of 1 or more (on anything but glass); the part
+  above 1 is how near the room's light is, which the structure shader uses at night. Moss,
+  mud and street lamps leave them alone, and sunlight reaches them only through what casts
+  shadows, so ceilings and inner walls must cast them. The shadow test has about 18 cm of
+  slack (the light's bias), so a hidden floor 30 cm above the ceiling (`drawFloorAbove`)
+  keeps the sun off the joists and the tops of the walls. `Engine` brightens the picture
+  indoors by day while the eyes adapt (`INDOOR_BRIGHTENING`). The player's body is lit to
+  match (`lightIndoors`, `WorldManager.roomLightOn`, the `uRoom` uniform of `HumanMaterial`). From afar a house is one solid
+  block (tagged `house` in `StructureSolids.ts`); `HouseRooms` swaps it for walls, floor and
+  furniture within 26 m of the player. Door steps follow the stairs pattern (a step only for
+  feet, a ramp for the body), because Rapier stopped bodies at a wide flat step. Doors are
+  drawn apart (`DoorLeaves.ts`) and swing inwards when the player comes within 2.3 m.
+  `WorldManager.isIndoors` and `floorAt` serve sounds (quieter outdoor sounds, footsteps on
+  stone, or on earth in a barn), and the grass leaves house footprints bare. Tests:
+  `tests/unit/interiors.test.ts`.
 - **Settings have a version** (`settingsVersion` in `Configuration.ts`). When a default
   must change for people who already saved settings, raise it and add a step to
   `upgradeSettings`.

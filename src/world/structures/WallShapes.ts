@@ -97,9 +97,9 @@ function addWallFace(b: ShapeBuilder, x0: number, x1: number, side: 1 | -1, sect
   for (let i = 0; i <= columns; i += 1) {
     const x = x0 + ((x1 - x0) * i) / columns;
     if (skipButtress(x) || (i === 0 && x0 < -section.half + 1) || (i === columns && x1 > section.half - 1)) continue;
-    const half = 0.85;
+    const half = 1.05;
     const head = topAt(x) - 4.2;
-    const proud = side * 0.62;
+    const proud = side * 0.78;
     const at = (dx: number, y: number, out: number): Vector3 => v(x + dx, y, side * halfThickness(topAt(x) - y) + out);
     const front = [at(-half, foot, proud * 1.5), at(half, foot, proud * 1.5), at(half, head, proud), at(-half, head, proud)];
     b.face(side > 0 ? front : front.reverse(), { ...STONE, shade: 0.97 });
@@ -112,10 +112,16 @@ function addWallFace(b: ShapeBuilder, x0: number, x1: number, side: 1 | -1, sect
   }
 }
 
-function addCourse(b: ShapeBuilder, x0: number, x1: number, section: WallSection): void {
-  const low: Height = (x) => section.topAt(x) - 3;
-  const z = halfThickness(3);
-  slopedBox(b, x0, x1, z - 0.2, z + 0.24, low, (x) => low(x) + 0.38, PALE, 'n');
+/** Depths below the walkway of the pale bands along the outer face, which show its height. */
+const COURSES = [3, 15, 27] as const;
+
+function addCourses(b: ShapeBuilder, x0: number, x1: number, section: WallSection): void {
+  for (const below of COURSES) {
+    const low: Height = (x) => section.topAt(x) - below;
+    const z = halfThickness(below);
+    const height = below > 3 ? 0.5 : 0.38;
+    slopedBox(b, x0, x1, z - 0.2, z + 0.24, low, (x) => low(x) + height, PALE, 'n');
+  }
 }
 
 function addStairs(b: ShapeBuilder, section: WallSection, stairs: StairLayout, detailed: boolean): void {
@@ -175,7 +181,7 @@ function addGatehouse(b: ShapeBuilder, section: WallSection, detailed: boolean):
   const shade = (p: Vector3): number => 0.75 + 0.25 * Math.min(1, Math.max(0, (topAt(p.x) - p.y - 0.4) / 2.2));
   const look: Look = { ...STONE, shade };
 
-  for (const side of [1, -1]) {
+  for (const side of [1, -1] as const) {
     const z = halfDepth * side;
     const wall = (x0: number, x1: number, low0: number, low1: number): void => {
       const middle0 = Math.max(low0, topAt(x0) - 2.6);
@@ -206,6 +212,7 @@ function addGatehouse(b: ShapeBuilder, section: WallSection, detailed: boolean):
       const jamb = [v(x0, foot, proud), v(x0 + rim * 0.9, foot, proud), v(x0 + rim * 0.9, springing, proud), v(x0, springing, proud)];
       b.face(side > 0 ? jamb : jamb.reverse(), PALE);
     }
+    addGateFront(b, section, side, detailed);
   }
   // The flanks that stand proud of the wall on either side.
   for (const side of [-1, 1]) {
@@ -240,7 +247,7 @@ function addGatehouse(b: ShapeBuilder, section: WallSection, detailed: boolean):
   }
   if (detailed) {
     const z = 2.6;
-    const low = ground + 10.2;
+    const low = ground + GATEHOUSE.springing + 2.2;
     for (let i = -8; i <= 8; i += 1) {
       const x = i * 0.5;
       if (arch(x) - low < 0.3) continue;
@@ -277,6 +284,44 @@ function addGatehouse(b: ShapeBuilder, section: WallSection, detailed: boolean):
   addHipRoof(b, 7.3, 6.1, top + 3.15, 5.4, 3.2);
 }
 
+/**
+ * Pale pillars at the corners, bands over the arch and below the walkway, and the three narrow
+ * windows of the guard room between them mark a gate from afar. `side` 1 is outside.
+ */
+function addGateFront(b: ShapeBuilder, section: WallSection, side: 1 | -1, detailed: boolean): void {
+  const { halfWidth, halfDepth } = GATEHOUSE;
+  const { topAt } = section;
+  const ground = section.groundAt(0, 0);
+  const foot = section.lowestGround - WALL_ROOTS;
+  const face = halfDepth * side;
+  /** From the face to this far in front of it. */
+  const out = (proud: number): [number, number] => (side > 0 ? [face, face + proud] : [face - proud, face]);
+  const back = side > 0 ? 'n' : 'f';
+  const pillar = 1.7;
+  for (const edge of [-1, 1]) {
+    const x0 = edge > 0 ? halfWidth - pillar : -halfWidth;
+    const [z0, z1] = out(0.4);
+    b.box([x0, foot, z0], [x0 + pillar, topAt(x0 + pillar / 2) - 2.9, z1], { ...PALE, shade: 0.9 }, `${back}b`);
+  }
+  const [z0, z1] = out(0.55);
+  slopedBox(b, -halfWidth, halfWidth, z0, z1, (x) => topAt(x) - 3.1, (x) => topAt(x) - 2.55, PALE, back);
+  const crown = ground + GATEHOUSE.springing + WALL.gateWidth / 2 + 0.85;
+  const inner = halfWidth - pillar;
+  const [b0, b1] = out(0.3);
+  b.box([-inner, crown + 0.7, b0], [inner, crown + 1.15, b1], PALE, back);
+  if (crown + 7 > topAt(0) - 3.1) return;
+  for (const x of [-2.6, 0, 2.6]) {
+    const [low, high] = [crown + 3.2, crown + 6];
+    const [w0, w1] = out(0.03);
+    const opening = [v(x - 0.3, low, side > 0 ? w1 : w0), v(x + 0.3, low, side > 0 ? w1 : w0), v(x + 0.3, high, side > 0 ? w1 : w0), v(x - 0.3, high, side > 0 ? w1 : w0)];
+    b.face(side > 0 ? opening : opening.reverse(), { ...STONE, shade: 0.1 });
+    if (!detailed) continue;
+    const [s0, s1] = out(0.22);
+    b.box([x - 0.55, low - 0.28, s0], [x + 0.55, low, s1], PALE, back);
+    b.box([x - 0.5, high, s0], [x + 0.5, high + 0.32, s1], PALE, back);
+  }
+}
+
 /** A roof that slopes on all four sides up to a short ridge along X. */
 export function addHipRoof(b: ShapeBuilder, halfX: number, halfZ: number, base: number, height: number, halfRidge: number, tone: number = TONE.plain): void {
   const tiles: Look = { surface: SURFACE.tiles, tone };
@@ -302,7 +347,7 @@ export function buildSectionShape(section: WallSection, detailed: boolean): Shap
     const atGatehouse = (x: number): boolean => isGate && Math.abs(Math.abs(x) - GATEHOUSE.halfWidth) < 2;
     addWallFace(b, x0, x1, 1, section, atGatehouse);
     addWallFace(b, x0, x1, -1, section, (x) => atGatehouse(x) || overStairs(x));
-    addCourse(b, x0, x1, section);
+    addCourses(b, x0, x1, section);
     addToothedParapet(b, x0, x1, halfThickness(0), topAt, detailed);
     const inner = -halfThickness(0);
     if (stairs) {

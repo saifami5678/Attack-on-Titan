@@ -4,6 +4,8 @@ import {
   FOUNDATION_DEPTH,
   GROUND_FLOOR_HEIGHT,
   HOUSE_TYPES,
+  INDOOR_CEILING,
+  INDOOR_FLOOR,
   UPPER_FLOOR_HEIGHT,
   frontBays,
   wallHeightOf,
@@ -45,14 +47,17 @@ export function roofShapeOf(type: HouseType): RoofShape {
   };
 }
 
-interface HouseOpening extends Opening {
+export interface HouseOpening extends Opening {
   kind: 'window' | 'door' | 'gateway';
   light: number;
   shutters: boolean;
 }
 
+/** Barn gateways are this high, a little below the boards of the loft. */
+const GATEWAY_TOP = INDOOR_CEILING - 0.1;
+
 /** One storey of one side of a house, drawn as a wall that faces +Z. */
-interface Facade {
+export interface Facade {
   /** Turn around the vertical axis that makes this side face +Z. */
   angle: number;
   distance: number;
@@ -93,12 +98,12 @@ function planFacades(type: HouseType, index: number): Facade[] {
         const roll = random.next();
         if (isBarn) {
           if (bay === doorBay || (side === 2 && bay === 1)) {
-            openings.push({ kind: 'gateway', light, shutters: false, left: middle - 1.7, right: middle + 1.7, bottom: 0, top: 2.95 });
+            openings.push({ kind: 'gateway', light, shutters: false, left: middle - 1.7, right: middle + 1.7, bottom: INDOOR_FLOOR, top: GATEWAY_TOP });
           }
           continue;
         }
         if (bay === doorBay || (side === 2 && isGroundFloor && bay === 0)) {
-          openings.push({ kind: 'door', light, shutters: false, left: middle - 0.52, right: middle + 0.52, bottom: 0.16, top: 2.26 });
+          openings.push({ kind: 'door', light, shutters: false, left: middle - 0.52, right: middle + 0.52, bottom: INDOOR_FLOOR, top: 2.26 });
           continue;
         }
         // Houses stand wall to wall, so their flanks have few windows.
@@ -122,6 +127,15 @@ function planFacades(type: HouseType, index: number): Facade[] {
   return facades;
 }
 
+/**
+ * The four sides of the ground floor with their doors and windows. Side 0 is the front,
+ * 1 faces +X, 2 the back and 3 faces -X; each is described as a wall facing +Z, turned
+ * by `angle`.
+ */
+export function groundFloorSides(index: number): Facade[] {
+  return planFacades(HOUSE_TYPES[index], index).filter(({ isGroundFloor }) => isGroundFloor);
+}
+
 const smooth = (low: number, high: number, value: number): number => {
   const t = Math.min(1, Math.max(0, (value - low) / (high - low)));
   return t * t * (3 - 2 * t);
@@ -139,14 +153,30 @@ function wallShade(type: HouseType, facade: Facade): (point: Vector3) => number 
   };
 }
 
-function addOpening(builder: ShapeBuilder, opening: HouseOpening, z: number, level: HouseLevel, shade: (p: Vector3) => number): void {
+/** Doors and gateways are set this far into the wall. */
+export const DOOR_RECESS = 0.22;
+/** Window glass is set this far into the wall. */
+export const GLASS_RECESS = 0.13;
+
+/**
+ * @param leaf false leaves out the door itself, for a house whose doors are drawn on their
+ *   own so that they can open
+ */
+function addOpening(
+  builder: ShapeBuilder,
+  opening: HouseOpening,
+  z: number,
+  level: HouseLevel,
+  shade: (p: Vector3) => number,
+  leaf = true,
+): void {
   const { left, right, bottom, top, kind, light, shutters } = opening;
   const width = right - left;
   const detailed = level === 0;
   if (kind !== 'window') {
-    const depth = detailed ? 0.22 : 0;
+    const depth = detailed ? DOOR_RECESS : 0;
     const look: Look = { surface: SURFACE.planks, tone: kind === 'door' ? TONE.painted : TONE.weathered, shade: detailed ? 0.72 : 0.6, upright: true };
-    builder.quad([left, bottom, z - depth], [right, bottom, z - depth], [right, top, z - depth], [left, top, z - depth], look);
+    if (leaf) builder.quad([left, bottom, z - depth], [right, bottom, z - depth], [right, top, z - depth], [left, top, z - depth], look);
     if (!detailed) return;
     builder.reveal(opening, z, depth, { surface: SURFACE.blocks, tone: TONE.trim, shade: 0.55 });
     const stone: Look = { surface: SURFACE.blocks, tone: TONE.trim, shade };
@@ -154,7 +184,10 @@ function addOpening(builder: ShapeBuilder, opening: HouseOpening, z: number, lev
     // Frame, threshold and strap hinges.
     for (const side of [left - 0.09, right + 0.09]) builder.beamOnWall(side, bottom, side, top, z, 0.18, 0.06, kind === 'door' ? stone : wood);
     builder.beamOnWall(left - 0.24, top + 0.11, right + 0.24, top + 0.11, z, 0.22, 0.08, wood);
-    if (kind === 'door') builder.box([left - 0.2, -0.5, z - 0.1], [right + 0.2, bottom, z + 0.34], { ...stone, shade: 0.8 }, 'bn');
+    // A stone step before the door, level with the floor inside.
+    const step = kind === 'door' ? 0.2 : 0.08;
+    builder.box([left - step, -0.5, z - 0.1], [right + step, bottom, z + 0.34], { ...stone, shade: 0.8 }, 'bn');
+    if (!leaf) return;
     const iron: Look = { surface: SURFACE.iron, shade: 0.8 };
     for (const at of [0.2, 0.78]) {
       const y = bottom + (top - bottom) * at;
@@ -164,7 +197,7 @@ function addOpening(builder: ShapeBuilder, opening: HouseOpening, z: number, lev
     return;
   }
 
-  const depth = detailed ? 0.13 : 0;
+  const depth = detailed ? GLASS_RECESS : 0;
   const glass: Look = { surface: SURFACE.glass, light, shade: 1 };
   builder.pane(opening, z - depth, glass, width > 1 ? 3 : 2, 3);
   const wood: Look = { surface: SURFACE.planks, shade };
@@ -391,8 +424,11 @@ function addChimney(builder: ShapeBuilder, x: number, z: number, from: number, t
   }
 }
 
-/** Builds one kind of house. Its door faces +Z and Y = 0 is the ground in front of it. */
-export function buildHouse(index: number, level: HouseLevel): ShapeBuilder {
+/**
+ * Builds one kind of house. Its door faces +Z and Y = 0 is the ground in front of it.
+ * @param ownDoors leaves out the doors of the ground floor, which are then drawn on their own
+ */
+export function buildHouse(index: number, level: HouseLevel, ownDoors = false): ShapeBuilder {
   const type = HOUSE_TYPES[index];
   const builder = new ShapeBuilder();
   const roof = roofShapeOf(type);
@@ -415,7 +451,7 @@ export function buildHouse(index: number, level: HouseLevel): ShapeBuilder {
       } else {
         builder.wallWithOpenings(area, distance, openings, isGroundFloor ? { surface: SURFACE.rubble, shade } : upper, coarse);
       }
-      for (const opening of openings) addOpening(builder, opening, distance, level, shade);
+      for (const opening of openings) addOpening(builder, opening, distance, level, shade, !(ownDoors && isGroundFloor));
       const framed = type.timber > 0 && (!isGroundFloor || isBarn);
       if (framed && level < 2) addTimberFrame(builder, facade, type, level, shade);
       if (isGroundFloor && !isBarn && level === 0) {

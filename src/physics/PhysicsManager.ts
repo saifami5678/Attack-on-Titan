@@ -65,6 +65,8 @@ export class PhysicsManager {
   /** Slightly slimmer than a person, for testing whether one fits somewhere. */
   private readonly personShape = new RAPIER.Capsule(0.5, 0.32);
   private readonly balls = new Map<number, RAPIER.Ball>();
+  /** The block that fills each house's ground floor, by house number. */
+  private readonly groundFloors = new Map<number, RAPIER.Collider>();
 
   /** Call `initialisePhysics` first. */
   constructor() {
@@ -100,15 +102,34 @@ export class PhysicsManager {
     this.changed = true;
   }
 
-  /** Makes walls, houses, the bridge and street furniture solid. */
-  addStructures(solids: readonly Solid[]): void {
-    for (const { thing, corners, onlyForFeet } of solids) {
+  /** Makes a solid object solid, or lets everything pass through it as if it were not there. */
+  setSolid(collider: RAPIER.Collider, solid: boolean): void {
+    if (collider.isEnabled() === solid) return;
+    collider.setEnabled(solid);
+    this.changed = true;
+  }
+
+  /** The block that fills a house's ground floor while nobody is near (see HouseRooms). */
+  groundFloorOf(house: number): RAPIER.Collider | undefined {
+    return this.groundFloors.get(house);
+  }
+
+  /**
+   * Makes walls, houses, the bridge, street furniture and furniture solid.
+   * @param lasting false for shapes that come and go, which are not counted as building parts
+   */
+  addStructures(solids: readonly Solid[], lasting = true): RAPIER.Collider[] {
+    const added: RAPIER.Collider[] = [];
+    for (const { thing, corners, onlyForFeet, house } of solids) {
       const description = RAPIER.ColliderDesc.convexHull(corners);
       if (!description) throw new Error(`Could not build a solid shape for a ${thing}`);
       if (onlyForFeet) description.setCollisionGroups(FEET_ONLY_SHAPE);
-      this.addStatic(description.setFriction(0.8), thing);
-      this.builtCount += 1;
+      const collider = this.addStatic(description.setFriction(0.8), thing);
+      if (house !== undefined) this.groundFloors.set(house, collider);
+      added.push(collider);
+      if (lasting) this.builtCount += 1;
     }
+    return added;
   }
 
   addTerrain(heights: Float32Array): void {

@@ -17,11 +17,19 @@ faster on small computers.
 - **Water:** a river with gravel bars in its bends, a lake with bays, and streams that run
   down the gullies into them. All of it reflects the sky, hills and buildings, and you can
   wade in and swim.
-- **A town** of several hundred timber-framed and stone houses, streets, a market square
-  with a hall and a well, street lamps that light up at dusk, and a stone bridge. Small
-  farms lie along the roads outside.
-- **A great wall** around the town, with towers, gates you can walk through and stairs up
-  to a walkway on top.
+- **A town** of about 800 timber-framed and stone houses, tightly packed along winding
+  streets. Near the market square they rise four and five storeys; towards the wall they
+  are lower. The square has a hall and a well, street lamps light up at dusk, and a stone
+  bridge crosses the river. Small farms lie along the roads outside.
+- **Homes you can enter:** walk up to the front or back door of any house, farmhouse or
+  barn and it swings open. The ground floor has whitewashed rooms with beamed ceilings and
+  furniture that suits the house: a shop with a counter and shelves, a kitchen with a
+  hearth, a workshop, a bedroom; a barn has stalls, hay and a cart. Daylight falls in
+  through the windows, your eyes get used to the dim room after a moment, and at night the
+  hearth or a lantern lights it. Wind, birds and water sound quieter indoors.
+- **A great wall** 40 metres high around the town, with buttresses, towers, two
+  gatehouses with 16-metre arches you can walk through, and long stairs up to a walkway
+  on top.
 - **Forests** of oaks and firs, with single trees in the meadows. Trunks are solid.
 - **A person:** choose a woman or a man and see them from behind (third person) or through
   their eyes (first person). They walk at 1.5 m/s and run at about 5 m/s, like real people.
@@ -34,13 +42,15 @@ faster on small computers.
   are heard from where they are, and fade with distance. Footsteps sound different on
   grass, stone, earth, loose stones and snow, and water splashes when you wade and swim.
   Now and then a calm piece of music plays, with a long quiet pause after each one.
-- **Townspeople:** about 240 people live in the town and on the farms: market sellers,
-  craftspeople, shoppers, neighbours, guards and farmers. Their day follows the clock. In
-  the morning they open their stalls, go to the market, run errands and meet friends; at
-  midday they eat at home; in the evening some go to the tavern; at night only the guards
+- **Townspeople:** about 320 people live in the town and on the farms: market sellers,
+  craftspeople, carriers, shoppers, neighbours, guards and farmers. Their day follows the
+  clock. In the morning they open their stalls, go to the market, run errands and meet
+  friends, and carriers bring goods from the market to houses all day; at midday they eat
+  at home; in the evening some go to the tavern; at night only the guards
   are about. Guards keep watch at the gates and walk rounds along the wall; farmers hoe
   their fields. People walk over the streets, step aside for each other and for you, turn
-  their heads to look at you when you come close, and talk in small groups, taking turns.
+  their heads to look at you when you come close, and talk in small groups on the square,
+  at street corners and on doorsteps, taking turns.
   Nine different figures wear clothes in many colours. You cannot walk through them, and in
   Observe mode a click on a person says who they are and what they are doing.
 
@@ -49,7 +59,7 @@ faster on small computers.
   800 metres of the wall. They are 5 to 22 metres tall, smooth and unclothed like shop
   mannequins, in five original body shapes and five skin colours. They wander across the
   meadows, rest, and often come to stand at the wall and stare up at it. They never get
-  past the wall, and they keep well away from the two gates. The wall is 30 metres high, so
+  past the wall, and they keep well away from the two gates. The wall is 40 metres high, so
   they cannot be seen from the streets: climb the stairs to the top of the wall, or fly up
   with the grapple gear, to look out over them, and go to the outer edge and look down to
   see those standing at its foot. Their footsteps are deep thuds that carry
@@ -167,7 +177,9 @@ All settings are in the main menu and are remembered after you close the browser
   - *Balanced*: for mid-range PCs.
   - *High Quality*: for PCs with a separate graphics card.
 
-  The sharper settings also show more townspeople in detail, and from further away. The
+  The sharper settings also show more townspeople in detail, and from further away;
+  Balanced and High Quality also sharpen the picture a little and keep the ground crisp
+  further away. The
   first time you choose Balanced or High Quality, sharper pictures of the ground and the
   buildings (about 30 MB) are loaded once.
 - **Pictures per second:** *Automatic* draws 30 on Lowest and Performance and 60 otherwise. 30 keeps
@@ -182,7 +194,8 @@ All settings are in the main menu and are remembered after you close the browser
 
 ## What is not there yet
 
-- You cannot go inside houses; their doors are closed.
+- Only the ground floor of a house can be entered. Stairs inside lead nowhere yet, and the
+  upper floors stay closed.
 - You cannot dive: swimmers stay at the surface.
 - Only one region (4 x 4 km) exists. Its edge cannot be crossed.
 - The ground's shape is stored every 4 metres. Seen from high above, the gravel edges of
@@ -190,8 +203,8 @@ All settings are in the main menu and are remembered after you close the browser
   step break a stream's surface.
 - Sounds pass through walls and hills: nothing blocks or echoes them yet. There is no
   weather, so no rain or thunder.
-- Townspeople do not speak, and they cannot be followed into a house: at the door they
-  fade away, and they come out again when their next task begins. Nobody crosses the
+- Townspeople do not speak, and nobody is at home: at the door they fade away, and they
+  come out again when their next task begins. Nobody crosses the
   bridge yet.
 - Titans walk through the trees of light woods instead of pushing them aside. The town
   gates are open archways with no doors; Titans simply never go near them. Titans have no

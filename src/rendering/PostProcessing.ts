@@ -132,6 +132,7 @@ uniform vec2 uTexel;
 uniform float uBloomAmount;
 uniform float uNight;
 uniform float uRelief;
+uniform float uSharpen;
 #include <tonemapping_pars_fragment>
 
 // Very bright pixels are squeezed before averaging, so edges against the sky stay smooth.
@@ -159,6 +160,20 @@ vec3 readScene() {
 		vec3 broad = narrow * 0.5 + 0.25 * ( squeeze( texture2D( uImage, vUv - along * 0.5 ).rgb ) + squeeze( texture2D( uImage, vUv + along * 0.5 ).rgb ) );
 		float lb = lightness( broad );
 		return unsqueeze( lb < low || lb > high ? narrow : broad );
+	#elif defined( SHARPEN )
+		// Contrast-adaptive sharpening: each pixel is set apart from its four neighbours, less
+		// where the contrast is already high, so that edges do not get bright or dark rims.
+		vec3 m = squeeze( texture2D( uImage, vUv ).rgb ) * toneMappingExposure;
+		vec3 n = squeeze( texture2D( uImage, vUv + vec2( 0.0, uTexel.y ) ).rgb ) * toneMappingExposure;
+		vec3 s = squeeze( texture2D( uImage, vUv - vec2( 0.0, uTexel.y ) ).rgb ) * toneMappingExposure;
+		vec3 e = squeeze( texture2D( uImage, vUv + vec2( uTexel.x, 0.0 ) ).rgb ) * toneMappingExposure;
+		vec3 w = squeeze( texture2D( uImage, vUv - vec2( uTexel.x, 0.0 ) ).rgb ) * toneMappingExposure;
+		vec3 low = min( m, min( min( n, s ), min( e, w ) ) );
+		vec3 high = max( m, max( max( n, s ), max( e, w ) ) );
+		vec3 room = sqrt( clamp( min( low, 1.0 - high ) / max( high, vec3( 1e-4 ) ), 0.0, 1.0 ) );
+		vec3 weight = room * ( -1.0 / mix( 8.0, 5.0, uSharpen ) );
+		vec3 sharp = clamp( ( m + ( n + s + e + w ) * weight ) / ( 1.0 + 4.0 * weight ), 0.0, 0.999 );
+		return unsqueeze( sharp / toneMappingExposure );
 	#else
 		return texture2D( uImage, vUv ).rgb;
 	#endif
@@ -264,6 +279,7 @@ export class PostProcessing {
     uBloomAmount: { value: 0.045 },
     uNight: { value: 0 },
     uRelief: { value: 0 },
+    uSharpen: { value: 0 },
     toneMappingExposure: { value: 1 },
   });
 
@@ -308,6 +324,8 @@ export class PostProcessing {
 
     const defines: Record<string, string> = {};
     if (preset.multisampling === 0) defines.SMOOTH_EDGES = '';
+    else if (preset.sharpening > 0) defines.SHARPEN = '';
+    this.final.uniforms.uSharpen.value = preset.sharpening;
     if (preset.bloom) defines.BLOOM = '';
     if (preset.contactShading) defines.CONTACT_SHADING = '';
     // Rebuilding the shader causes a hitch, so skip it when only the size has changed.

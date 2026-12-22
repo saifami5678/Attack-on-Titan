@@ -3,6 +3,7 @@ import {
   FOUNDATION_DEPTH,
   GROUND_FLOOR_HEIGHT,
   HOUSE_TYPES,
+  INDOOR_CEILING,
   wallHeightOf,
 } from '../landscape/HouseTypes';
 import type { LandscapePlan } from '../landscape/Landscape';
@@ -27,7 +28,11 @@ export function placementMatrix({ x, y, z, yaw }: Placement): Matrix4 {
   );
 }
 
-function houseSolids(index: number, matrix: Matrix4): Solid[] {
+/**
+ * A house as a few solid blocks. The ground floor is a block of its own, numbered `house`,
+ * which gives way to rooms near the player (HouseRooms, interiorSolids).
+ */
+export function houseSolids(index: number, matrix: Matrix4, house: number): Solid[] {
   const type = HOUSE_TYPES[index];
   const roof = roofShapeOf(type);
   const half = type.width / 2;
@@ -36,14 +41,16 @@ function houseSolids(index: number, matrix: Matrix4): Solid[] {
   const top = wallHeightOf(type);
   const thing = 'house';
   const solids: Solid[] = [];
+  solids.push({ ...boxSolid(thing, matrix, [-half, -FOUNDATION_DEPTH, back], [half, INDOOR_CEILING, front]), house });
   if (type.overhang > 0) {
-    solids.push(boxSolid(thing, matrix, [-half, -FOUNDATION_DEPTH, back], [half, GROUND_FLOOR_HEIGHT, front]));
+    solids.push(boxSolid(thing, matrix, [-half, INDOOR_CEILING, back], [half, GROUND_FLOOR_HEIGHT, front]));
     solids.push(boxSolid(thing, matrix, [-half, GROUND_FLOOR_HEIGHT, back], [half, top, front + type.overhang]));
   } else {
-    solids.push(boxSolid(thing, matrix, [-half, -FOUNDATION_DEPTH, back], [half, top, front]));
+    solids.push(boxSolid(thing, matrix, [-half, INDOOR_CEILING, back], [half, top, front]));
   }
   const reach = roof.halfSpan + EAVES;
-  const low = top - EAVES * 0.5;
+  // Never below the ceiling of a single storey, whose room reaches up to it.
+  const low = Math.max(INDOOR_CEILING, top - EAVES * 0.5);
   const corners: Corner[] = [];
   for (const end of [-roof.halfLength - 0.3, roof.halfLength + 0.3]) {
     for (const [across, y] of [[-reach, low], [reach, low], [0, top + roof.height]]) {
@@ -59,9 +66,9 @@ export function collectSolids(plan: LandscapePlan, groundAt: GroundAt): Solid[] 
   const { townPlan } = plan;
   const { wall } = townPlan;
   const solids: Solid[] = [];
-  for (const house of [...townPlan.houses, ...plan.countryHouses]) {
-    solids.push(...houseSolids(house.type, placementMatrix(house)));
-  }
+  [...townPlan.houses, ...plan.countryHouses].forEach((house, number) => {
+    solids.push(...houseSolids(house.type, placementMatrix(house), number));
+  });
   solids.push(...hallSolids(placementMatrix(townPlan.hall)));
   for (const section of planSections(wall, plan.town, groundAt)) solids.push(...sectionSolids(section));
   for (let corner = 0; corner < wall.corners.length; corner += 1) {

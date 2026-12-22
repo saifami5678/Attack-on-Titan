@@ -936,6 +936,66 @@ await check('the knives slash at F; behind a Titan, hooked to its neck, they cut
   }
 });
 
+console.log('\nHomes');
+await check('a door opens as the player walks up to a house, and the player walks in', async () => {
+  await setHour(11);
+  // A house near the market square with open, level ground before its front door.
+  const target = await page.evaluate(() => {
+    const { engine } = window.titanWorld;
+    const { world, physics } = engine;
+    const Vector = engine.eye.constructor;
+    const { plaza } = world.plan.townPlan;
+    const houses = [...world.houses.list].sort((a, b) => Math.hypot(a.x - plaza.x, a.z - plaza.z) - Math.hypot(b.x - plaza.x, b.z - plaza.z));
+    for (const house of houses.slice(0, 80)) {
+      const [door] = world.houses.doorwaysOf(house);
+      const out = new Vector(door.outX, 0, door.outZ);
+      const spot = { x: door.x + out.x * 3.2, z: door.z + out.z * 3.2 };
+      const ground = world.heightAt(spot.x, spot.z);
+      if (ground === null || Math.abs(ground - house.y) > 0.4) continue;
+      const hit = physics.castRay(new Vector(spot.x, house.y + 1.2, spot.z), out.clone().negate(), 6);
+      if (!hit || hit.distance < 2.6) continue;
+      return { number: house.number, spot: { x: spot.x, y: ground, z: spot.z }, yaw: Math.atan2(out.x, out.z) };
+    }
+    return null;
+  });
+  expect(target, 'no house near the market square has open ground before its door');
+  await fly({ x: target.spot.x, y: target.spot.y + 4, z: target.spot.z }, target.spot);
+  await page.waitForFunction((s) => Math.hypot(window.titanWorld.engine.eye.x - s.x, window.titanWorld.engine.eye.z - s.z) < 1, target.spot);
+  await wait(500);
+  await page.evaluate(() => window.titanWorld.engine.becomePlayer());
+  await page.waitForFunction(() => window.titanWorld.engine.status.mode === 'play', null, { timeout: 20_000 });
+  // The view glides down to the body and tilts on the way: face the door once it has arrived.
+  await page.waitForFunction(() => !window.titanWorld.engine.glide.active, null, { timeout: 20_000 });
+  await page.evaluate((yaw) => Object.assign(window.titanWorld.engine.rig, { yaw, pitch: -0.08 }), target.yaw);
+  const doorAngle = () => page.evaluate((n) => Math.max(0, ...window.titanWorld.engine.world.doorAngles(n)), target.number);
+  expect((await doorAngle()) === 0, 'the door was open before anybody came');
+  const started = Date.now();
+  let opened = 0;
+  let inside = false;
+  await page.keyboard.down('KeyW');
+  try {
+    while (Date.now() - started < 20_000 && !inside) {
+      await wait(100);
+      opened = Math.max(opened, await doorAngle());
+      inside = await page.evaluate(() => {
+        const { engine } = window.titanWorld;
+        const { body } = engine.status;
+        return engine.world.isIndoors(body.x, body.y + 1, body.z);
+      });
+    }
+  } finally {
+    await page.keyboard.up('KeyW');
+  }
+  const seconds = (Date.now() - started) / 1000;
+  await wait(1500);
+  await page.screenshot({ path: join(OUTPUT, 'home-inside.png') });
+  const { houseRooms } = await app.status();
+  expect(opened > 1, `the door opened only to ${opened.toFixed(2)} rad`);
+  expect(inside, 'the player did not get inside the house');
+  expect(houseRooms > 0, 'no house nearby has rooms');
+  return `house ${target.number}: the door swung to ${opened.toFixed(2)} rad, inside after ${seconds.toFixed(1)} s`;
+});
+
 console.log('\nInterface');
 await check('F3 shows the debug panel and H hides the interface', async () => {
   await page.keyboard.press('F3');

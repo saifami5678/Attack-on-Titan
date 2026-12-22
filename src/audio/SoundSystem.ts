@@ -54,6 +54,10 @@ export interface SoundWorld {
   /** 0 in the open, 1 under dense trees. */
   canopyAt(x: number, z: number): number;
   describeGround(x: number, z: number): GroundReport | null;
+  /** Whether a point is inside a house, where the weather and animals are heard muffled. */
+  isIndoors?(x: number, y: number, z: number): boolean;
+  /** What a foot indoors stands on, or null outdoors. */
+  floorAt?(x: number, y: number, z: number): StepSound | null;
 }
 
 /** Where and how the world is heard in this frame. */
@@ -306,16 +310,19 @@ export class SoundSystem {
       ? 1 - smoothstep(plan.town.radius * 0.55, plan.town.radius * 1.05, Math.hypot(eye.x - plan.town.x, eye.z - plan.town.z))
       : 0;
 
+    // Walls keep out most of the wind, birds and water.
+    const walls = world.isIndoors?.(eye.x, eye.y, eye.z) ? 1 : 0;
+    const outdoors = 1 - 0.75 * walls;
     const gust = gustAt(this.seconds);
     const wind = windStrength({ groundAboveValley: above, clearance, canopy, town }, gust);
-    this.wind?.update(wind.breeze, wind.whistle, gust);
-    loops.leaves?.setLevel(wind.leaves * 0.8);
+    this.wind?.update(wind.breeze * outdoors, wind.whistle * outdoors, gust);
+    loops.leaves?.setLevel(wind.leaves * 0.8 * outdoors);
 
     const activity = animalActivity({ sunHeight: world.sunHeight, hour, night: world.nightAmount });
     // Animals live near the ground and below the high mountains.
     const nearGround = 1 - smoothstep(25, 120, clearance);
-    const birdsHere = (1 - smoothstep(650, 1050, above)) * nearGround * (1 - 0.45 * town) * (0.6 + 0.4 * canopy);
-    const cricketsHere = (1 - smoothstep(450, 850, above)) * nearGround * (1 - 0.5 * canopy) * (1 - 0.6 * town);
+    const birdsHere = (1 - smoothstep(650, 1050, above)) * nearGround * (1 - 0.45 * town) * (0.6 + 0.4 * canopy) * outdoors;
+    const cricketsHere = (1 - smoothstep(450, 850, above)) * nearGround * (1 - 0.5 * canopy) * (1 - 0.6 * town) * outdoors;
     loops.dawnChorus?.setLevel((activity.dawnChorus * 0.75 + activity.dayBirds * 0.1) * birdsHere);
     loops.crickets?.setLevel(activity.crickets * cricketsHere * 0.6);
 
@@ -324,9 +331,9 @@ export class SoundSystem {
       this.waterFor = plan;
     }
     if (this.water) {
-      this.hearWater(loops.river, this.water.river, eye, REACH.river, WATER_LEVEL.river);
-      this.hearWater(loops.stream, this.water.rush, eye, REACH.rush, WATER_LEVEL.rush);
-      this.hearWater(loops.lake, this.water.shore, eye, REACH.shore, WATER_LEVEL.shore);
+      this.hearWater(loops.river, this.water.river, eye, REACH.river, WATER_LEVEL.river * outdoors);
+      this.hearWater(loops.stream, this.water.rush, eye, REACH.rush, WATER_LEVEL.rush * outdoors);
+      this.hearWater(loops.lake, this.water.shore, eye, REACH.shore, WATER_LEVEL.shore * outdoors);
     }
 
     this.untilBird -= passed;
@@ -395,7 +402,9 @@ export class SoundSystem {
     }
     const ground = this.world.describeGround(spot.x, spot.z);
     // A foot well above the land stands on a building, a wall or the bridge.
-    const surface = stepSoundFor(ground?.kind ?? 'Bare rock', !ground || spot.y > ground.height + 0.25);
+    const surface =
+      this.world.floorAt?.(spot.x, spot.y, spot.z) ??
+      stepSoundFor(ground?.kind ?? 'Bare rock', !ground || spot.y > ground.height + 0.25);
     const list = surface ? this.steps[surface] : undefined;
     if (!surface || !list || list.length === 0) return;
     const index = pickOther(list.length, this.lastPick.get(surface) ?? -1, random.next());

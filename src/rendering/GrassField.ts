@@ -14,9 +14,12 @@ import {
   MeshDepthMaterial,
   Sphere,
   Vector3,
+  Vector4,
   type Camera,
   type IUniform,
 } from 'three';
+import type { PlacedHouse } from '../world/HousePlaces';
+import { HOUSE_TYPES } from '../world/landscape/HouseTypes';
 import { sampleHeight } from '../world/TerrainGenerator';
 import { GROUND_LIMITS } from '../world/GroundRules';
 import { SeededRandom } from '../world/WorldSeed';
@@ -40,6 +43,8 @@ const BLADES_PER_TUFT = 7;
 const TUFT_RADIUS = 0.13;
 /** The far patches keep one blade in this many, drawn wider to compensate. */
 const FAR_THINNING = 3;
+/** Houses near the viewer on whose floors no grass grows: only there can one see inside. */
+export const ROOM_SLOTS = 6;
 
 /**
  * Builds one patch of blades. Only the shape is stored; the graphics chip finds the
@@ -98,6 +103,8 @@ uniform sampler2D uNoise;
 uniform float uMotionTime;
 uniform vec3 uGrassFade;
 uniform vec3 uViewer;
+// Per house: middle and turn (x, z, cos, sin), then half width, half depth and reach.
+uniform vec4 uRooms[ ${ROOM_SLOTS * 2} ];
 varying vec3 vGrassColour;
 varying float vGrassHeight;
 varying vec3 vGrassNormal;
@@ -140,6 +147,15 @@ const GRASS_PLACEMENT = /* glsl */ `
 	Site site = siteAt( root );
 	growth *= ( 1.0 - smoothstep( -0.35, 0.1, site.paving ) ) * ( 1.0 - smoothstep( -0.9, 0.25, site.road + ( tufts.r - 0.5 ) * 1.6 ) );
 	growth *= smoothstep( 0.12, 0.6, site.dry ) * ( 1.0 - 0.82 * smoothstep( 0.25, 0.8, site.canopy ) );
+	// None under the floors of houses nearby, where it would show through.
+	for ( int i = 0; i < ${ROOM_SLOTS}; i ++ ) {
+		vec4 room = uRooms[ i * 2 ];
+		vec4 extent = uRooms[ i * 2 + 1 ];
+		if ( distance( aPatch.xy, room.xy ) > extent.z ) continue;
+		vec2 offset = root - room.xy;
+		vec2 inHouse = vec2( room.z * offset.x - room.w * offset.y, room.w * offset.x + room.z * offset.y );
+		if ( abs( inHouse.x ) < extent.x && abs( inHouse.y ) < extent.y ) growth = 0.0;
+	}
 
 	// Blades beyond the detailed range are fewer but wider, changing over gradually.
 	float thinning = smoothstep( uGrassFade.x * 0.45, uGrassFade.x, away );
@@ -205,6 +221,7 @@ export class GrassField {
     this.own = {
       uGrassFade: { value: new Vector3(DETAIL_DISTANCE, this.radius, 0) },
       uViewer: { value: new Vector3() },
+      uRooms: { value: Array.from({ length: ROOM_SLOTS * 2 }, (_, i) => (i % 2 === 0 ? new Vector4(1e6, 1e6, 1, 0) : new Vector4())) },
     };
     this.material = this.createMaterial();
     this.depthMaterial = this.createDepthMaterial();
@@ -318,9 +335,24 @@ export class GrassField {
     return material;
   }
 
-  /** Picks the patches that are near enough and in view. */
-  update(camera: Camera, viewer: Vector3, pictureHeight: number): void {
+  /**
+   * Picks the patches that are near enough and in view.
+   * @param houses the houses nearest to the viewer, on whose floors no grass may show
+   */
+  update(camera: Camera, viewer: Vector3, pictureHeight: number, houses: readonly PlacedHouse[] = []): void {
     this.own.uViewer.value.copy(viewer);
+    const rooms = this.own.uRooms.value as Vector4[];
+    for (let i = 0; i < ROOM_SLOTS; i += 1) {
+      const house = houses[i];
+      if (!house) {
+        rooms[i * 2].set(1e6, 1e6, 1, 0);
+        rooms[i * 2 + 1].set(0, 0, 0, 0);
+        continue;
+      }
+      const { width, depth } = HOUSE_TYPES[house.type];
+      rooms[i * 2].set(house.x, house.z, Math.cos(house.yaw), Math.sin(house.yaw));
+      rooms[i * 2 + 1].set(width / 2, depth / 2, house.radius + PATCH_SIZE * 0.75, 0);
+    }
     // Width of one pixel at one metre, so far blades are never drawn thinner than a pixel.
     this.own.uGrassFade.value.z = 2 / (camera.projectionMatrix.elements[5] * pictureHeight);
     const ground = sampleHeight(this.heights, viewer.x, viewer.z);

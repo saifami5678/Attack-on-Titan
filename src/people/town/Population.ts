@@ -491,6 +491,10 @@ export class Population implements SimulationSystem {
     // Progress is measured along the way. A walker who was pushed far aside first comes back.
     const progress = Math.max(0.25, wayX * dx + wayZ * dz);
     if (distance < LOOK_AHEAD * 2.2) person.walked = Math.min(path.length, person.walked + move * progress);
+    // Where the way folds back on itself, the point ahead lies close by in a straight line.
+    // Somebody who reached it would only creep on, so it moves on ahead of them.
+    const short = LOOK_AHEAD / 2 - (distance - move);
+    if (short > 0) person.walked = Math.min(path.length, person.walked + short);
     this.countStep(person, move, away);
   }
 

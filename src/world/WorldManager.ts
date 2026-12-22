@@ -2,6 +2,7 @@ import {
   Scene,
   Vector3,
   type DataArrayTexture,
+  type Vector4,
   type DataTexture,
   type Material,
   type PerspectiveCamera,
@@ -14,7 +15,7 @@ import { planTownLife } from '../people/town/TownLife';
 import { Clouds } from '../rendering/Clouds';
 import { Crowd, createPoseTexture } from '../rendering/Crowd';
 import { Forest } from '../rendering/Forest';
-import { GrassField } from '../rendering/GrassField';
+import { GrassField, ROOM_SLOTS } from '../rendering/GrassField';
 import { Lighting } from '../rendering/Lighting';
 import { MaterialLibrary, type DownloadProgress } from '../rendering/MaterialLibrary';
 import type { QualityPreset } from '../rendering/QualityPresets';
@@ -46,7 +47,9 @@ import { sampleWaterLevel } from './WaterGeometry';
 import { REGION_SIZE } from './WorldCoordinates';
 import { WorldTextures } from './WorldTextures';
 import { WorldWorkerClient } from './WorldWorkerClient';
+import { HousePlaces } from './HousePlaces';
 import type { LandscapePlan } from './landscape/Landscape';
+import { lightIndoors } from './structures/HouseInteriors';
 import { collectSolids } from './structures/StructureSolids';
 
 /** Recalculate the sky when the sun has moved this far (about 0.4 degrees). */
@@ -108,6 +111,10 @@ export class WorldManager implements SimulationSystem {
   private titanPoses: DataTexture | null = null;
   private titanSystem: TitanSystem | null = null;
   private titanDrawing: TitanDrawing | null = null;
+  private places: { plan: LandscapePlan; houses: HousePlaces } | null = null;
+  private readonly roomPoint = new Vector3();
+  /** Feet of the one for whom doors open, set by the engine; null opens none. */
+  doorWalker: Vector3 | null = null;
 
   private readonly lastSun = new Vector3(0, 0, 0);
   /** The clock's count of jumps when the light last asked for, and the light shown, were calculated. */
@@ -173,6 +180,52 @@ export class WorldManager implements SimulationSystem {
   /** The Titans, or null before there is a world. */
   get titans(): TitanSystem | null {
     return this.titanSystem;
+  }
+
+  /** Where every house stands, or null before there is a world. */
+  get houses(): HousePlaces | null {
+    const plan = this.data?.plan;
+    if (!plan) return null;
+    if (this.places?.plan !== plan) {
+      this.places = { plan, houses: new HousePlaces([...plan.townPlan.houses, ...plan.countryHouses]) };
+    }
+    return this.places.houses;
+  }
+
+  /** Houses drawn with their rooms and doors that open, by number. */
+  get housesWithRooms(): readonly number[] {
+    return this.structures?.housesWithRooms ?? [];
+  }
+
+  /** How far each door of a house is open, in radians. */
+  doorAngles(house: number): readonly number[] {
+    return this.structures?.doorAngles(house) ?? [];
+  }
+
+  /** Whether a point is inside the ground floor of a house. */
+  isIndoors(x: number, y: number, z: number): boolean {
+    return this.houses?.houseAround(x, y, z) != null;
+  }
+
+  /**
+   * How a body at this point is lit, matching the walls around it: xyz the light of the
+   * room's fire or lantern, w the share of the sky's light that gets in (1 outdoors).
+   */
+  roomLightOn(x: number, y: number, z: number, out: Vector4): Vector4 {
+    out.set(0, 0, 0, 1);
+    const houses = this.houses;
+    const house = houses?.houseAround(x, y, z);
+    if (!houses || !house) return out;
+    const local = houses.toHouse(house, x, y, z);
+    const { daylight, lamp } = lightIndoors(house.type, this.roomPoint.set(local.x, local.y, local.z));
+    // The same as the structure shader's light indoors at night.
+    const strength = this.uniforms.uLampPower.value * (0.35 + this.litWindows) * (0.02 + 1.2 * lamp * Math.sqrt(lamp));
+    return out.set(0.04 * strength, 0.024 * strength, 0.011 * strength, daylight);
+  }
+
+  /** What a foot indoors stands on, for its sound; null outdoors. */
+  floorAt(x: number, y: number, z: number): 'stone' | 'dirt' | null {
+    return this.houses?.floorAt(x, y, z) ?? null;
   }
 
   /** Titans drawn in the last picture. */
@@ -367,7 +420,9 @@ export class WorldManager implements SimulationSystem {
     this.rocks = new RockField(this.uniforms, textures, data.rocks, preset);
     this.water = new Water(this.uniforms, this.clouds, data.water, data.waves, preset);
     this.forest = new Forest(this.uniforms, treeTexture, trees, preset);
-    this.structures = new Structures(this.uniforms, structureTextures, data.plan, this.groundAt, preset);
+    const houses = this.houses;
+    if (!houses) throw new Error('There are no houses to draw');
+    this.structures = new Structures(this.uniforms, structureTextures, data.plan, this.groundAt, preset, houses);
     this.freshParts = true;
     this.scene.add(
       this.grass.group,
@@ -551,11 +606,12 @@ export class WorldManager implements SimulationSystem {
       this.freshParts = false;
     }
     this.terrain?.update(viewer, this.preset.terrainDetail, Math.min(1, zoom));
-    this.grass?.update(camera, viewer, pictureHeight);
+    this.grass?.update(camera, viewer, pictureHeight, this.houses?.nearest(viewer.x, viewer.z, ROOM_SLOTS) ?? []);
     this.rocks?.update(camera, viewer, camera.fov);
     this.water?.update(this.clock.paused ? 0 : frameSeconds);
     this.forest?.update(camera, viewer, zoom, horizon);
     this.uniforms.uLampPower.value = this.lampPower;
+    this.structures?.openDoors(this.clock.paused ? 0 : frameSeconds, this.doorWalker);
     this.structures?.update(camera, viewer, zoom, this.litWindows, this.clock.hourOfDay, horizon);
     if (this.townspeople) this.crowd?.update(this.townspeople.people, camera, viewer, horizon);
     if (this.titanSystem) this.titanDrawing?.update(this.titanSystem.titans, camera, viewer, horizon);

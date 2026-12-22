@@ -14,6 +14,10 @@ export const SURFACE = {
   iron: 6,
   lantern: 7,
   cloth: 8,
+  /** Glowing coals in a hearth. */
+  embers: 9,
+  /** Hay and straw; with tone 1, sacking. */
+  straw: 10,
 } as const;
 
 export const STRUCTURE_LAYERS = [
@@ -25,7 +29,7 @@ export const STRUCTURE_LAYERS = [
 ] as const;
 
 /** Metres of wall covered by one photograph. */
-const PRINT_SIZE: readonly number[] = [3.1, 2.3, 3.4, 2.1, 2.2, 1, 1, 1, 1];
+const PRINT_SIZE: readonly number[] = [3.1, 2.3, 3.4, 2.1, 2.2, 1, 1, 1, 1, 1, 1];
 
 /** Variations of one material; the structure shader turns them into colours. */
 export const TONE = {
@@ -35,7 +39,7 @@ export const TONE = {
   painted: 1,
   /** Grey, rained-on boards. */
   weathered: 2,
-  /** Pale dressed stone around doors and windows; slate on roofs. */
+  /** Pale dressed stone around doors and windows; slate on roofs; whitewash indoors. */
   trim: 3,
   /** Stone that people walk on. */
   trodden: 4,
@@ -46,8 +50,11 @@ export interface Look {
   tone?: number;
   /** How open a corner is to the sky: 0 hidden, 1 free. A number, or worked out per corner. */
   shade?: number | ((point: Vector3) => number);
-  /** Lit windows differ by this number, 0 to 1. */
-  light?: number;
+  /**
+   * Lit windows differ by this number, 0 to 1. On anything but glass, 1 or more means
+   * indoors, and the part above 1 how near a corner is to the room's fire or lamp.
+   */
+  light?: number | ((point: Vector3, normal: Vector3) => number);
   /** Turns the photograph by a quarter, so wood grain runs upwards. */
   upright?: boolean;
   /** Metres per photograph, if different from usual. */
@@ -97,12 +104,13 @@ export class ShapeBuilder {
 
   private corner(point: Vector3, normal: Vector3, u: number, v: number, look: Look): number {
     const shade = typeof look.shade === 'function' ? look.shade(point) : (look.shade ?? 1);
+    const light = typeof look.light === 'function' ? look.light(point, normal) : (look.light ?? 0);
     const p = point.clone().applyMatrix4(this.matrix);
     const n = normal.clone().applyMatrix3(this.turn);
     this.positions.push(p.x, p.y, p.z);
     this.normals.push(n.x, n.y, n.z);
     this.uvs.push(u, v);
-    this.looks.push(look.surface, look.tone ?? 0, shade, look.light ?? 0);
+    this.looks.push(look.surface, look.tone ?? 0, shade, light);
     return this.positions.length / 3 - 1;
   }
 

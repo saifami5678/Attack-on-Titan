@@ -6,6 +6,7 @@ import {
   HOUSE_TYPES,
   TOWN_CENTRE_TYPES,
   TOWN_EDGE_TYPES,
+  TOWN_MIDDLE_TYPES,
 } from './HouseTypes';
 import { distanceToSegment, type Point } from './PlanningGrid';
 import type { Gate } from './Roads';
@@ -14,13 +15,13 @@ import type { TownSite } from './TownSite';
 /** Measurements of the great wall around the town. */
 export const WALL = {
   /** Height of the walkway above the ground. */
-  height: 30,
+  height: 40,
   /** Thickness at the walkway; the foot is wider. */
   thickness: 7,
-  footThickness: 9.4,
+  footThickness: 10.4,
   parapetHeight: 1.25,
   gateWidth: 9,
-  gateHeight: 12.5,
+  gateHeight: 16,
   towerRadius: 6.6,
   towerRise: 5.5,
   stairWidth: 2.6,
@@ -58,7 +59,6 @@ export interface Street {
   closed: boolean;
   /** Houses on both sides, or only on the right when walking along the points. */
   houses: 'both' | 'right';
-  central: boolean;
 }
 
 export interface Placement extends Point {
@@ -191,11 +191,22 @@ function planWall(
     corner.top = Math.max(corner.ground, (before.ground + corner.ground + after.ground) / 3) + WALL.height;
   });
 
-  // Staircases go on the long sections nearest to halfway between the gates.
+  // A staircase goes on the longest of the three sections after each gate: one flight
+  // to the top of so tall a wall needs about 60 m.
+  const lengthOf = (i: number): number => {
+    const a = corners[i];
+    const b = corners[(i + 1) % corners.length];
+    return Math.hypot(b.x - a.x, b.z - a.z);
+  };
   const stairSections: number[] = [];
   for (const { section } of gateSections) {
-    const candidate = (section + 2) % corners.length;
-    if (!gateSections.some((gate) => gate.section === candidate)) stairSections.push(candidate);
+    let best = -1;
+    for (let step = 1; step <= 3; step += 1) {
+      const candidate = (section + step) % corners.length;
+      if (gateSections.some((gate) => gate.section === candidate) || stairSections.includes(candidate)) continue;
+      if (best < 0 || lengthOf(candidate) > lengthOf(best)) best = candidate;
+    }
+    if (best >= 0) stairSections.push(best);
   }
   return { corners, gates: gateSections, stairSections };
 }
@@ -245,12 +256,12 @@ function planStreets(
         z: plaza.z + (end.z - plaza.z) * t + Math.cos(angle) * sway,
       });
     }
-    streets.push({ points, halfWidth, closed: false, houses: 'both', central: false });
+    streets.push({ points, halfWidth, closed: false, houses: 'both' });
   };
   for (const gate of gates) radial(gate.angle, site.radius + 6, 4.2, 9);
 
   const lane = 17;
-  const spokes = 9;
+  const spokes = 13;
   for (let i = 0; i < spokes; i += 1) {
     const angle = gates[0].angle + ((i + 0.5) / spokes) * Math.PI * 2 + noise.sample(i * 1.7, 4.4) * 0.14;
     const clash = gates.some((gate) => {
@@ -268,11 +279,12 @@ function planStreets(
         noise.fractal(Math.cos(angle) * 2.1 + fraction * 9, Math.sin(angle) * 2.1, 2) * 0.1;
       points.push(polar(angle, (wallRadiusAt(wall, site, angle) - lane) * (fraction + wobble)));
     }
-    streets.push({ points, halfWidth, closed: true, houses: 'both', central: fraction < 0.5 });
+    streets.push({ points, halfWidth, closed: true, houses: 'both' });
   };
-  ring(0.34, 3);
-  ring(0.57, 2.7);
-  ring(0.79, 2.7);
+  ring(0.32, 3);
+  ring(0.49, 2.7);
+  ring(0.66, 2.7);
+  ring(0.83, 2.7);
 
   // A lane follows the foot of the wall, with houses on the town side only.
   const wallLane: Point[] = [];
@@ -280,7 +292,7 @@ function planStreets(
     const angle = (i / 72) * Math.PI * 2;
     wallLane.push(polar(angle, wallRadiusAt(wall, site, angle) - lane + 3));
   }
-  streets.push({ points: wallLane, halfWidth: 3.2, closed: true, houses: 'right', central: false });
+  streets.push({ points: wallLane, halfWidth: 3.2, closed: true, houses: 'right' });
   return streets;
 }
 
@@ -352,8 +364,15 @@ export function planTown(
     return true;
   };
 
+  /** The kinds of house that suit a place: tallest near the square, lower towards the wall. */
+  const typesAt = (x: number, z: number): readonly number[] => {
+    const angle = Math.atan2(z - site.z, x - site.x);
+    const share = Math.hypot(x - plaza.x, z - plaza.z) / wallRadiusAt(wall, site, angle);
+    return share < 0.42 ? TOWN_CENTRE_TYPES : share < 0.7 ? TOWN_MIDDLE_TYPES : TOWN_EDGE_TYPES;
+  };
+
   /** Walks along one side of a street, setting houses side by side wherever they fit. */
-  const buildAlong = (points: readonly Point[], closed: boolean, side: 1 | -1, setback: number, central: boolean): void => {
+  const buildAlong = (points: readonly Point[], closed: boolean, side: 1 | -1, setback: number): void => {
     const count = closed ? points.length : points.length - 1;
     let carried = random.range(0, 4);
     for (let i = 0; i < count; i += 1) {
@@ -368,7 +387,7 @@ export function planTown(
       const outZ = -dirX * side;
       let at = carried;
       while (at < length) {
-        const list = central ? TOWN_CENTRE_TYPES : TOWN_EDGE_TYPES;
+        const list = typesAt(a.x + dirX * at, a.z + dirZ * at);
         const type = list[random.integer(list.length)];
         const { width, depth, overhang } = HOUSE_TYPES[type];
         const offset = setback + overhang + 0.75 + depth / 2;
@@ -380,8 +399,8 @@ export function planTown(
           taken.add(box);
           const front = { x: x - outX * (depth / 2), z: z - outZ * (depth / 2) };
           houses.push({ x, z, y: groundAt(front.x, front.z), yaw, type, variety: random.next() });
-          // Mostly wall to wall, with an alley now and then.
-          at += width + (random.next() < 0.24 ? random.range(1.6, 3.4) : 0.12);
+          // Wall to wall, with a narrow alley now and then.
+          at += width + (random.next() < 0.1 ? random.range(1.4, 2.6) : 0.12);
         } else {
           at += 1.4;
         }
@@ -398,12 +417,10 @@ export function planTown(
       z: plaza.z + Math.sin(angle) * PLAZA_RADIUS,
     });
   }
-  buildAlong(square, true, 1, 0, true);
+  buildAlong(square, true, 1, 0);
   for (const street of streets) {
-    if (street.houses === 'both') {
-      buildAlong(street.points, street.closed, 1, street.halfWidth, street.central);
-    }
-    buildAlong(street.points, street.closed, -1, street.halfWidth, street.central);
+    if (street.houses === 'both') buildAlong(street.points, street.closed, 1, street.halfWidth);
+    buildAlong(street.points, street.closed, -1, street.halfWidth);
   }
 
   const lamps: Placement[] = [];

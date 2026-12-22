@@ -28,6 +28,16 @@ export const GROUND_FLOOR_HEIGHT = 3.1;
 export const UPPER_FLOOR_HEIGHT = 2.75;
 /** The walls continue this far below the door, so buildings never float on uneven ground. */
 export const FOUNDATION_DEPTH = 2.2;
+/**
+ * The floor inside, above the ground in front of the door. The ground inside a house rises
+ * at most 0.19 m above that (measured over every house of the default world), so it never
+ * shows through.
+ */
+export const INDOOR_FLOOR = 0.22;
+/** Underside of the boards between the ground floor and the one above. */
+export const INDOOR_CEILING = 2.9;
+/** Thickness of the outer walls of the ground floor. */
+export const HOUSE_WALL = 0.36;
 
 export const HOUSE_TYPES: readonly HouseType[] = [
   { name: 'Narrow town house', width: 6.6, depth: 10.5, floors: 3, gableFront: true, overhang: 0.35, roofSlope: 1.35, dormers: 0, timber: 2 },
@@ -39,11 +49,19 @@ export const HOUSE_TYPES: readonly HouseType[] = [
   { name: 'Cottage', width: 10, depth: 7.4, floors: 1, gableFront: false, overhang: 0, roofSlope: 1.3, dormers: 1, timber: 0 },
   { name: 'Farmhouse', width: 14, depth: 9, floors: 2, gableFront: false, overhang: 0, roofSlope: 1.2, dormers: 2, timber: 1 },
   { name: 'Barn', width: 15, depth: 10, floors: 1, gableFront: false, overhang: 0, roofSlope: 1.35, dormers: 0, timber: 2 },
+  { name: 'Tall town house', width: 7, depth: 11, floors: 4, gableFront: true, overhang: 0.4, roofSlope: 1.45, dormers: 0, timber: 2 },
+  { name: 'Guild house', width: 10.4, depth: 12, floors: 5, gableFront: true, overhang: 0, roofSlope: 1.35, dormers: 0, timber: 0 },
+  { name: 'Row house', width: 12.4, depth: 10.2, floors: 4, gableFront: false, overhang: 0.35, roofSlope: 1.1, dormers: 3, timber: 1 },
 ] as const;
 
-/** Which types suit which place. Repeated entries are more common. */
-export const TOWN_CENTRE_TYPES = [0, 0, 1, 2, 2, 3] as const;
-export const TOWN_EDGE_TYPES = [0, 1, 4, 4, 5, 5, 2] as const;
+/**
+ * Which types suit which part of the town. Repeated entries are more common. Land is dear
+ * near the market, so houses there rise four and five storeys; towards the wall they are
+ * lower.
+ */
+export const TOWN_CENTRE_TYPES = [10, 10, 9, 9, 9, 11, 11, 3, 0] as const;
+export const TOWN_MIDDLE_TYPES = [9, 9, 11, 0, 0, 1, 2, 2, 3] as const;
+export const TOWN_EDGE_TYPES = [0, 0, 1, 2, 9, 4, 5] as const;
 export const COUNTRY_TYPES = [6, 6, 7, 8] as const;
 
 /** Number of the barn, which has a gateway instead of a door. */

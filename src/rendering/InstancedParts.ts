@@ -20,6 +20,8 @@ export interface PartKind {
     /** Metres up to which this shape is used. Beyond the last one the thing is not drawn. */
     until: number;
     castsShadow: boolean;
+    /** Turns into the next shape at once instead of gradually, because from there the two look alike. */
+    sudden?: boolean;
   }[];
 }
 
@@ -61,6 +63,8 @@ export class InstancedParts {
    */
   private primer: InstancedMesh | null = null;
   private shown = 0;
+  /** Copies drawn with the first shape at the last update, by their number in `parts`. */
+  private finest: number[] = [];
 
   /** @param fadingMaterial the same look, drawing only the share of pixels that `aFade` asks for */
   constructor(
@@ -74,7 +78,7 @@ export class InstancedParts {
     this.bands = kinds.map(({ levels }) =>
       levels.map(({ until, geometry }, level) => {
         const next = levels[level + 1];
-        if (!Number.isFinite(until) || next?.geometry === geometry) return 0;
+        if (!Number.isFinite(until) || next?.geometry === geometry || levels[level].sudden) return 0;
         return Math.max(FADE_LEAST, until * FADE_SHARE);
       }),
     );
@@ -128,8 +132,23 @@ export class InstancedParts {
     return this.shown;
   }
 
-  /** @param shadowRange things this close also cast shadows into the picture from just outside it */
-  update(frustum: Frustum, viewer: Vector3, zoom: number, shadowRange: number, horizon: WallHorizon): void {
+  /** Copies drawn with the first shape, by their number in the list given at the start. */
+  get drawnFinest(): readonly number[] {
+    return this.finest;
+  }
+
+  /**
+   * @param shadowRange things this close also cast shadows into the picture from just outside it
+   * @param keepFinest copies drawn with the first shape wherever they are, if seen at all
+   */
+  update(
+    frustum: Frustum,
+    viewer: Vector3,
+    zoom: number,
+    shadowRange: number,
+    horizon: WallHorizon,
+    keepFinest?: ReadonlySet<number>,
+  ): void {
     for (const levels of this.drawings) {
       for (const { solid, fading } of levels) {
         solid.count = 0;
@@ -137,6 +156,7 @@ export class InstancedParts {
       }
     }
     this.shown = 0;
+    this.finest = [];
     for (let i = 0; i < this.parts.length; i += 1) {
       const centre = this.centres[i];
       const away = centre.distanceTo(viewer);
@@ -144,7 +164,8 @@ export class InstancedParts {
       const distance = Math.max(0, away - this.radii[i] * 0.8) * zoom;
       const { levels } = this.kinds[kind];
       const bands = this.bands[kind];
-      const level = levels.findIndex(({ until }, k) => distance < until + bands[k]);
+      const kept = keepFinest?.has(i) ?? false;
+      const level = kept ? 0 : levels.findIndex(({ until }, k) => distance < until + bands[k]);
       if (level < 0) continue;
       this.sphere.center.copy(centre);
       this.sphere.radius = this.radii[i] + (away < shadowRange * 1.6 ? this.radii[i] * 1.5 : 0) + viewRoom(away);
@@ -153,7 +174,8 @@ export class InstancedParts {
       const drawings = this.drawings[kind];
       const band = bands[level];
       const until = levels[level].until;
-      if (band > 0 && distance > until - band) {
+      if (level === 0) this.finest.push(i);
+      if (band > 0 && distance > until - band && !kept) {
         // Changing shape: this level keeps a falling share of the pixels, the next one the rest.
         const share = Math.min(0.999, Math.max(0.001, (until + band - distance) / (2 * band)));
         this.place(drawings[level], matrix, share);

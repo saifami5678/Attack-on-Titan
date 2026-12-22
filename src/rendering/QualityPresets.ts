@@ -41,6 +41,12 @@ export interface QualityPreset {
   propDistance: number;
   /** Sharpness of ground textures seen at a shallow angle. */
   anisotropy: number;
+  /**
+   * How much the final picture is sharpened: 0 not at all, otherwise lightly (near 0) to
+   * strongly (1). It takes away the slight softness that edge smoothing leaves; without
+   * multisampling, FXAA smooths the edges instead and this does nothing.
+   */
+  sharpening: number;
   groundTextureSize: number;
   /** Pixels per side of the picture that a person's skin and clothes are read from. */
   personTextureSize: number;
@@ -86,6 +92,7 @@ export const QUALITY_PRESETS: Readonly<Record<QualityLevel, QualityPreset>> = {
     landmarkDistance: 18,
     propDistance: 60,
     anisotropy: 1,
+    sharpening: 0,
     groundTextureSize: 512,
     personTextureSize: 512,
     personDetail: 1,
@@ -119,6 +126,7 @@ export const QUALITY_PRESETS: Readonly<Record<QualityLevel, QualityPreset>> = {
     landmarkDistance: 25,
     propDistance: 90,
     anisotropy: 2,
+    sharpening: 0,
     groundTextureSize: 512,
     personTextureSize: 1024,
     personDetail: 1,
@@ -150,7 +158,8 @@ export const QUALITY_PRESETS: Readonly<Record<QualityLevel, QualityPreset>> = {
     plainHouseDistance: 200,
     landmarkDistance: 90,
     propDistance: 220,
-    anisotropy: 4,
+    anisotropy: 8,
+    sharpening: 0.35,
     groundTextureSize: 1024,
     personTextureSize: 2048,
     personDetail: 0,
@@ -182,7 +191,8 @@ export const QUALITY_PRESETS: Readonly<Record<QualityLevel, QualityPreset>> = {
     plainHouseDistance: 340,
     landmarkDistance: 180,
     propDistance: 420,
-    anisotropy: 8,
+    anisotropy: 16,
+    sharpening: 0.45,
     groundTextureSize: 1024,
     personTextureSize: 2048,
     personDetail: 0,

@@ -244,14 +244,24 @@ export function planResidents(
     const spots = places.circle(x, z, random.next() < 0.6 ? 2 : 3, random.next() * 6);
     if (spots.length > 0) circles.push(spots);
   }
-  for (let i = 0; i < 80 && circles.length < 34; i += 1) {
+  for (let i = 0; i < 120 && circles.length < 46; i += 1) {
     const corner = places.roadside(random.next(), i % 2 === 0 ? 1 : -1, outsideSquare);
     if (!corner) continue;
     const spots = places.circle(corner.x, corner.z, 2, random.next() * 6);
     if (spots.length > 0) circles.push(spots);
   }
+  // Neighbours talking on a doorstep, a step out into the street.
+  const streetDoors = shuffled(doors.filter(({ x, z }) => outsideSquare(x, z)), random);
+  for (let i = 0; i < streetDoors.length && circles.length < 64; i += 1) {
+    const door = streetDoors[i];
+    const x = door.x + Math.sin(door.facing) * 1.5;
+    const z = door.z + Math.cos(door.facing) * 1.5;
+    if (!obstacles.isFree(x, z, 0.9)) continue;
+    const spots = places.circle(x, z, 2, door.facing + Math.PI / 2 + random.range(-0.4, 0.4));
+    if (spots.length > 0) circles.push(spots);
+  }
   const corners: Spot[] = [];
-  for (let i = 0; i < 160 && corners.length < 70; i += 1) {
+  for (let i = 0; i < 240 && corners.length < 100; i += 1) {
     const spot = places.roadside(random.next(), i % 2 === 0 ? 1 : -1, inTown);
     if (spot) corners.push(spot);
   }
@@ -307,7 +317,7 @@ export function planResidents(
   const benches = props.filter(({ kind, x, z }) => (kind === PROP.barrel || kind === PROP.crates) && outsideSquare(x, z));
   const workshops: Spot[] = [];
   for (const bench of shuffled(benches, random)) {
-    if (workshops.length >= 34) break;
+    if (workshops.length >= 44) break;
     const { x, z } = beside({ ...bench, yaw: bench.kind === PROP.barrel ? closestDoor(bench.x, bench.z).facing : bench.yaw }, bench.kind === PROP.crates ? 0.35 : 0, 0.78);
     if (!obstacles.isFree(x, z, 0.3)) continue;
     const spot = places.spot(x, z, towards(x, z, bench.x, bench.z), 'tend');
@@ -325,7 +335,7 @@ export function planResidents(
   }
 
   // ---- Shoppers and neighbours -----------------------------------------------------------
-  for (let i = 0; i < 74; i += 1) {
+  for (let i = 0; i < 96; i += 1) {
     const home = share(pick(random.next() < 0.7 ? central : doors, random));
     const morning = random.range(7, 13.5);
     add('shopper', pick(TOWN_FIGURES, random), [
@@ -336,7 +346,7 @@ export function planResidents(
       ...evening(random.range(18.2, 20), home),
     ]);
   }
-  for (let i = 0; i < 66; i += 1) {
+  for (let i = 0; i < 92; i += 1) {
     const home = share(pick(doors, random));
     const morning = random.range(6.8, 10.5);
     add('neighbour', pick(TOWN_FIGURES, random), [
@@ -345,6 +355,23 @@ export function planResidents(
       random.next() < 0.5 ? stroll(random.range(14, 15)) : errand(random.range(13.6, 15.4)),
       random.next() < 0.5 ? meeting(random.range(16, 17.4)) : shopping(random.range(15.8, 17)),
       ...evening(random.range(18.4, 20.4), home),
+    ]);
+  }
+
+  // ---- Carriers --------------------------------------------------------------------------
+  // They bring goods from the market to houses all day, so the streets are never empty.
+  const delivery = (from: number): Duty | null => {
+    const market = (): Spot | null => (goods.length > 0 ? pick(goods, random) : null);
+    const house = (): Spot => share(pick(doors, random));
+    return duty(from, 'Carrying goods', [market(), house(), house(), market(), house()], random.range(10, 25));
+  };
+  for (let i = 0; i < 22; i += 1) {
+    const home = share(pick(doors, random));
+    add('craftsperson', pick(WORKING_FIGURES, random), [
+      delivery(random.range(7, 8.5)),
+      duty(random.range(11.8, 12.6), 'Having lunch', [share(home)]),
+      delivery(random.range(13, 13.8)),
+      ...evening(random.range(17, 18.2), home),
     ]);
   }
 

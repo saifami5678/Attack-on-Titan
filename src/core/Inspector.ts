@@ -36,6 +36,7 @@ const NAMES: Readonly<Partial<Record<SolidThing, string>>> = {
   'street lamp': 'Street lamp',
   'market stall': 'Market stall',
   'street furniture': 'Street furniture',
+  furniture: 'Furniture',
   house: 'House',
   well: 'Well',
 };
