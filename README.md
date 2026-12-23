@@ -34,8 +34,14 @@ faster on small computers.
 - **A person:** choose a woman or a man and see them from behind (third person) or through
   their eyes (first person). They walk at 1.5 m/s and run at about 5 m/s, like real people.
   They climb stairs, jump, wade and swim, and their feet stay where they step. On stairs
-  each foot lands on a step, not on its edge. Uphill they lean forwards, take shorter steps
-  and slow down; in sharp turns and when they stop running they take quick short steps.
+  they take one stair per step when walking and two when running, each foot on a step and
+  not on its edge, lifting the foot over the edge going up and reaching down toes first
+  going down. Uphill they lean forwards, take shorter steps and slow down. When they start,
+  stop or break into a run, the rhythm of the steps changes gradually: a runner who stops
+  takes a braking step and then closes the feet with bent knees, and one who turns round
+  sharply pushes off from the foot left behind instead of crouching after it. The
+  heel rises over the ball of the foot and the toes bend, and walking sideways in first
+  person, the legs step sideways instead of crossing.
 - **Sound:** wind that gusts, blows harder and whistles in the mountains, and rustles the
   leaves in forests; birds in the trees by day, with a full chorus around sunrise; crickets,
   an owl and a nightjar at night. The river, the streams and the waves on the lake shore

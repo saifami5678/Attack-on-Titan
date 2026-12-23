@@ -1,5 +1,5 @@
 import { Euler, Quaternion, Vector3 } from 'three';
-import { Footwork, footDirection, turned, type GroundProbe, type Walker } from './Footwork';
+import { Footwork, LET_GO, footDirection, turned, type GroundProbe, type Walker } from './Footwork';
 import { DEGREES, gaitAt, smoothstep, swingFold, type Gait } from './Gait';
 import { HumanPose, setArm } from './HumanPose';
 import type { HumanSkeleton } from './HumanSkeleton';
@@ -34,6 +34,19 @@ const GRAVITY = 9.81;
 const TOWED_FROM = 5;
 /** Feet this close above the ground count as skimming over it. */
 const SKIMMING = 0.6;
+/**
+ * How quickly the rhythm of the steps follows the speed, per second: quickly when speeding
+ * up, slowly when slowing down, because people stop with short quick steps rather than with
+ * long slow ones.
+ */
+const RHYTHM_UP = 12;
+const RHYTHM_DOWN = 3.5;
+/** How quickly the movements of a walk change into those of a run and back, per second. */
+const RUN_CHANGE = 6;
+/** Changes of velocity are felt over about this long, per second. */
+const FEEL_CHANGE = 14;
+/** More than this, in metres per second squared, is a jolt rather than a change of pace. */
+const MOST_CHANGE = 60;
 
 const ease = (rate: number, seconds: number): number => 1 - Math.exp(-rate * seconds);
 
@@ -58,6 +71,15 @@ export class HumanMotion {
   private readonly fromHip = new Vector3();
   /** Smoothed acceleration, in the body's own directions. */
   private readonly push = new Vector3();
+  /** Smoothed acceleration over the ground, in world directions. */
+  private readonly acceleration = new Vector3();
+  /** Steps per second of each foot, and how far the legs move as in a run, both eased. */
+  private cadence = 0;
+  private running = 0;
+  /** How far the speed alone makes this a run: the hips sink to a runner's height at once. */
+  private runningNow = 0;
+  /** How a standing body moves its feet. */
+  private readonly still: Gait;
   private medium: Medium = 'ground';
   private inAir = 0;
   private inWater = 0;
@@ -100,6 +122,7 @@ export class HumanMotion {
     this.solver = new PoseSolver(skeleton);
     this.footwork = new Footwork(skeleton, onStep);
     this.hipHeight = this.standingHips;
+    this.still = gaitAt(0, skeleton.legLength);
   }
 
   private get standingHips(): number {
@@ -119,6 +142,10 @@ export class HumanMotion {
     this.towed = 0;
     this.previousVelocity.copy(input.velocity);
     this.push.set(0, 0, 0);
+    this.acceleration.set(0, 0, 0);
+    const gait = gaitAt(input.medium === 'water' ? 0 : Math.hypot(input.velocity.x, input.velocity.z), this.skeleton.legLength);
+    this.cadence = 1 / gait.period;
+    this.running = gait.run;
     this.crouch = 0;
     this.crouchSpeed = 0;
     this.hipHeight = this.standingHips;
@@ -149,7 +176,7 @@ export class HumanMotion {
   }
 
   private walker({ position, velocity }: MotionInput): Walker {
-    return { position, velocity: new Vector3(velocity.x, 0, velocity.z), yaw: this.yaw };
+    return { position, velocity: new Vector3(velocity.x, 0, velocity.z), acceleration: this.acceleration, yaw: this.yaw };
   }
 
   /** World position of a point given in the body's own directions. */
@@ -192,7 +219,7 @@ export class HumanMotion {
       this.footing += (this.footingBelow(input, probe) - this.footing) * ease(9, seconds);
     }
 
-    const gait = gaitAt(input.medium === 'ground' ? speed : 0, this.skeleton.legLength, this.grade);
+    const gait = this.keepRhythm(seconds, input, speed);
     this.changeMedium(input, probe);
     if (input.medium === 'ground') this.footwork.update(seconds, this.walker(input), gait, probe);
     this.advance(seconds, input, speed, gait);
@@ -223,10 +250,32 @@ export class HumanMotion {
     this.yaw = turned(this.yaw + difference * ease(rate, seconds));
   }
 
+  /**
+   * How the body walks or runs now. Steps and stance follow the speed, but the rhythm slows
+   * only gradually, because people stop with short quick steps rather than long slow ones,
+   * and the legs change from the movements of a walk to those of a run over a moment, so
+   * that a foot in the air never jumps to another height.
+   */
+  private keepRhythm(seconds: number, { medium }: MotionInput, speed: number): Gait {
+    // In the air the steps keep the rhythm of the speed over the ground; in water there are none.
+    const gait = gaitAt(medium === 'water' ? 0 : speed, this.skeleton.legLength, this.grade);
+    const cadence = 1 / gait.period;
+    this.cadence += (cadence - this.cadence) * ease(cadence > this.cadence ? RHYTHM_UP : RHYTHM_DOWN, seconds);
+    this.running += (gait.run - this.running) * ease(RUN_CHANGE, seconds);
+    this.runningNow = gait.run;
+    gait.period = 1 / this.cadence;
+    gait.run = this.running;
+    return gait;
+  }
+
   /** People lean into a change of speed, or they would fall over. */
   private feelPush(seconds: number, { velocity }: MotionInput): void {
     const change = velocity.clone().sub(this.previousVelocity).divideScalar(Math.max(seconds, 1 / 240));
     this.previousVelocity.copy(velocity);
+    const felt = ease(FEEL_CHANGE, seconds);
+    const limit = (value: number): number => Math.max(-MOST_CHANGE, Math.min(MOST_CHANGE, value));
+    this.acceleration.x += (limit(change.x) - this.acceleration.x) * felt;
+    this.acceleration.z += (limit(change.z) - this.acceleration.z) * felt;
     const sin = Math.sin(this.yaw);
     const cos = Math.cos(this.yaw);
     const ahead = Math.max(-5, Math.min(5, -sin * change.x - cos * change.z));
@@ -309,7 +358,7 @@ export class HumanMotion {
 
     const wading = smoothstep(0.35, 1, input.waterDepth);
     this.placeFeet(input, run);
-    this.placeHips(seconds, input, gait, step, pace, sway + shift * 0.022 * still);
+    this.placeHips(seconds, input, { ...gait, run: this.runningNow }, step, pace, sway + shift * 0.022 * still);
     this.foldSwingingLegs(gait, pace);
 
     // ---- Chest and head --------------------------------------------------------
@@ -395,18 +444,22 @@ export class HumanMotion {
     // Whether a step should come sooner is still judged from the usual height.
     height += 0.008 * pace * (1 - run);
     const longest = skeleton.legLength * 0.996;
+    const { footwork } = this;
+    // While striding, a foot that would need the hips much lower is about to push off.
+    const striding = footwork.moving && !footwork.settling;
     let strain = 0;
     pose.legs.forEach(({ ankle }, i) => {
-      const foot = this.footwork.feet[i];
+      const foot = footwork.feet[i];
       if (!foot.planted) return;
       const hip = skeleton.legs[i].hip.x;
       const aside = Math.min(longest * 0.95, Math.hypot(ankle.x - hip - sway, ankle.z));
       const reach = ankle.y + Math.sqrt(longest * longest - aside * aside);
-      height = Math.min(height, reach);
       // A foot on a lower stair or further down a slope sinks the hips too, but a quicker
       // step would not help with that; only a foot left too far away needs one.
       const lower = Math.max(0, this.footing - (foot.spot.y - position.y));
-      strain = Math.max(strain, wanted - lower - reach);
+      foot.overreach = wanted - lower - reach;
+      strain = Math.max(strain, foot.overreach);
+      height = Math.min(height, striding ? Math.max(reach, wanted - lower - LET_GO) : reach);
     });
     this.footwork.strain = strain;
     height = Math.max(this.standingHips * 0.45, height - this.crouch);
@@ -421,12 +474,15 @@ export class HumanMotion {
    */
   private foldSwingingLegs(gait: Gait, pace: number): void {
     const { pose, skeleton, footwork } = this;
-    if (!footwork.moving) return;
+    if (footwork.feet.every((foot) => foot.planted)) return;
     this.pelvisTurn.setFromEuler(this.pelvisAngles.set(pose.pelvis.pitch, pose.pelvis.yaw, pose.pelvis.roll, 'YXZ'));
     pose.legs.forEach((leg, i) => {
       const foot = footwork.feet[i];
       if (foot.planted) return;
-      const least = swingFold(gait, foot.progress) * pace;
+      // A standing body that takes a long step to correct its stance bends the knee as in a walk.
+      const least = footwork.moving
+        ? swingFold(gait, foot.progress) * pace
+        : swingFold(this.still, foot.progress) * footwork.stepShare(foot);
       if (least <= 0) return;
       const { hip, thighLength: a, shinLength: b } = skeleton.legs[i];
       // The hip joint, as the pose will place it.
@@ -434,7 +490,18 @@ export class HumanMotion {
       const way = this.fromHip.copy(leg.ankle).sub(from);
       const longest = Math.sqrt(a * a + b * b + 2 * a * b * Math.cos(least));
       const length = way.length();
-      if (length > longest) leg.ankle.copy(from).addScaledVector(way, longest / length);
+      if (length <= longest) return;
+      // The knee bends forwards, so the foot comes up behind or under the body and keeps its
+      // place to the side; a foot far out to the side would otherwise be drawn up sideways.
+      const sideways = Math.min(Math.abs(way.x), longest * 0.7);
+      const rest = Math.hypot(way.y, way.z);
+      const wanted = Math.sqrt(longest * longest - sideways * sideways);
+      way.x = Math.sign(way.x) * sideways;
+      if (rest > 1e-6) {
+        way.y *= wanted / rest;
+        way.z *= wanted / rest;
+      }
+      leg.ankle.copy(from).add(way);
     });
   }
 

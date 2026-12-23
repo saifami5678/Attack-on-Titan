@@ -64,6 +64,23 @@ export function strideOnSlope(grade: number): number {
 
 /** Below this speed the body stands and only shuffles its feet. */
 export const STANDING_SPEED = 0.2;
+/** Usual height of one stair. */
+const STAIR_RISE = 0.185;
+/** Most steps per second on stairs before people take two stairs at a time. */
+const STAIRS_PER_SECOND = 4.2;
+
+/**
+ * Ground this steep is a staircase rather than a hillside: people climb or go down one stair
+ * with each step, or two when they hurry, instead of the short steps of a steep hill, which
+ * would put both feet on the same stair now and then.
+ */
+function stepOnStairs(step: number, speed: number, grade: number): number {
+  const steep = smoothstep(0.5, 0.65, Math.abs(grade));
+  if (steep === 0) return step;
+  const tread = STAIR_RISE / Math.abs(grade);
+  const stairs = speed > STAIRS_PER_SECOND * tread ? 2 : 1;
+  return step + (tread * stairs - step) * steep;
+}
 
 export function gaitAt(speed: number, legLength: number, grade = 0): Gait {
   const size = legLength / MEASURED_LEG;
@@ -72,7 +89,8 @@ export function gaitAt(speed: number, legLength: number, grade = 0): Gait {
   const run = smoothstep(1.95, 2.45, pace);
   const walkingStep = 0.3 + 0.3 * pace;
   const runningStep = 0.25 + 0.305 * pace;
-  const step = (walkingStep + (runningStep - walkingStep) * run) * size * strideOnSlope(grade);
+  const onSlope = (walkingStep + (runningStep - walkingStep) * run) * size * strideOnSlope(grade);
+  const step = stepOnStairs(onSlope, speed, grade);
   const walkingContact = 0.665 - 0.032 * Math.min(2.2, pace);
   const runningContact = 0.44 - 0.032 * Math.min(7, pace);
   return {

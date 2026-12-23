@@ -134,7 +134,22 @@ addresses that start with `/`.
   least as far as `swingFold` says (gait-laboratory knee angles): runners fold the leg under
   the body after push-off and land with a bent knee instead of reaching with a locked one,
   and a walker stands almost straight on the supporting leg in mid-stance (`placeHips`).
-  Check changes with `people.test.ts` ('bends the knees as people do') and side pictures.
+  Changes of pace must never make a foot jump: `HumanMotion.keepRhythm` eases the cadence
+  and the running share (the hips use the instant one), and `Footwork` moves each swing and
+  stance on by the time left until its own phase comes round, so a changing period never
+  shifts a foot. Where a foot will land is predicted from the body's acceleration
+  (`travel`), so a braking runner does not land far ahead, and the aimed ground point is
+  eased, not the lead. On stopping, the step in progress is finished (`settling`) and the
+  closing step bends its knee (`stepShare`). On stairs (`stepOnStairs` in `Gait.ts`) a
+  step is one stair walking, two running; a foot rises before it moves forward going up and
+  lands toes first going down, `keepClear` lifts it over edges, and a spot is frozen late
+  in the swing. Raised heels roll over the ball of the foot (`ankleAt`). Walking sideways,
+  a foot is kept from crossing the other's line, less so the more the body runs. The
+  controller turns a run round in under a tenth of a second, so a planted foot can be left
+  far behind: once the hips would have to sink more than `LET_GO` to reach it (its
+  `overreach`, reported by `placeHips`), it pushes off at once instead.
+  Check changes with `people.test.ts` ('bends the knees as people do', 'changes of pace,
+  stairs and side steps') and side pictures.
 - **Stairs are two things.** Bodies, cameras and rays meet a smooth ramp; feet find hidden
   step blocks (`onlyForFeet` in `Solids.ts`, collision group `FOOTING` in
   `PhysicsManager.ts`). Queries that are not about feet must pass `SOLID_SEARCH`.

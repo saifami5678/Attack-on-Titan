@@ -355,7 +355,9 @@ describe('stairs and hills', () => {
             planted += 1;
             worstHeight = Math.max(worstHeight, Math.abs(foot.spot.y - treadAt(foot.spot.z)));
             const forward = -Math.cos(foot.yaw);
-            const [back, front] = speed < 0 ? [0.03, 0.19] : [0.08, 0.12];
+            // Going up, the heel may hang over the edge, but the toes keep off the next step.
+            const toes = motion.skeleton.legs[0].ballDistance + 0.05;
+            const [back, front] = speed < 0 ? [0.015, toes + 0.01] : [0.08, 0.12];
             if (treadAt(foot.spot.z - forward * back) !== treadAt(foot.spot.z + forward * front)) onEdge += 1;
           }
         });
@@ -390,6 +392,183 @@ describe('stairs and hills', () => {
     expect(flat.stride).toBeGreaterThan(0.6);
     expect(hill.stride).toBeLessThan(flat.stride * 0.8);
     expect(hill.lean).toBeGreaterThan(flat.lean + 0.04);
+  });
+});
+
+describe('changes of pace, stairs and side steps', () => {
+  /**
+   * Moves somebody as the player's controller does: the velocity eases towards the wanted one,
+   * firmly on the ground and faster when stopping. Reports every frame from `from` seconds on.
+   * `step` is the time between pictures; `facesTravel` turns the body the way it moves, as the
+   * game does in third person, instead of the way it wants to go.
+   */
+  const drive = (
+    character: Character,
+    ground: typeof staircase,
+    startZ: number,
+    seconds: number,
+    want: (t: number) => [number, number],
+    watch: (motion: HumanMotion, input: MotionInput, t: number) => void,
+    from = 0,
+    facing?: number,
+    { step = STEP, facesTravel = false }: { step?: number; facesTravel?: boolean } = {},
+  ): HumanMotion => {
+    const skeleton = skeletons.get(character);
+    if (!skeleton) throw new Error(`No skeleton for ${character}`);
+    const motion = new HumanMotion(skeleton);
+    const [wx0, wz0] = want(0);
+    const input: MotionInput = {
+      position: new Vector3(0, ground.body(startZ), startZ),
+      velocity: new Vector3(),
+      medium: 'ground',
+      facing: facing ?? (Math.hypot(wx0, wz0) > 0.1 ? Math.atan2(-wx0, -wz0) : 0),
+      lookYaw: 0,
+      lookPitch: 0,
+      waterDepth: 0,
+    };
+    motion.reset(input, ground.probe);
+    for (let t = 0; t < seconds; t += step) {
+      const [wx, wz] = want(t);
+      const wanting = Math.hypot(wx, wz) > 0.01;
+      const ease = 1 - Math.exp(-(wanting ? 8 : 10) * step);
+      input.velocity.x += (wx - input.velocity.x) * ease;
+      input.velocity.z += (wz - input.velocity.z) * ease;
+      if (facesTravel) {
+        if (Math.hypot(input.velocity.x, input.velocity.z) > 0.25) input.facing = Math.atan2(-input.velocity.x, -input.velocity.z);
+      } else if (facing === undefined && wanting) input.facing = Math.atan2(-wx, -wz);
+      input.lookYaw = input.facing;
+      input.position.x += input.velocity.x * step;
+      input.position.z += input.velocity.z * step;
+      input.position.y = ground.body(input.position.z);
+      motion.update(step, input, ground.probe);
+      if (t >= from) watch(motion, input, t);
+    }
+    return motion;
+  };
+  const flat = slopeOf(0);
+  const north = (speed: number): [number, number] => [0, -speed];
+  const pelvisHeight = (motion: HumanMotion): number => motion.skeleton.places[motion.skeleton.number('pelvis')].y;
+
+  /** The tips of the toes and the back of the heel of each foot, in the world, near the sole. */
+  const soleEnds = (motion: HumanMotion, input: MotionInput): { tip: Vector3; heel: Vector3 }[] =>
+    (['left', 'right'] as const).map((side) => {
+      const { skeleton } = motion;
+      const footBone = skeleton.number(`${side}_foot`);
+      const toeBone = skeleton.number(`${side}_toes`);
+      const tip = new Vector3(0, 0.012 - skeleton.rest(`${side}_toes`).y, 0.05)
+        .applyQuaternion(skeleton.turns[toeBone])
+        .add(skeleton.places[toeBone]);
+      const heel = new Vector3(0, 0.012 - skeleton.rest(`${side}_foot`).y, -0.065)
+        .applyQuaternion(skeleton.turns[footBone])
+        .add(skeleton.places[footBone]);
+      return {
+        tip: motion.toWorld(tip, input.position, new Vector3()),
+        heel: motion.toWorld(heel, input.position, new Vector3()),
+      };
+    });
+
+  it('stops from a run with short quick steps, without sinking, and ends with the feet together', () => {
+    for (const character of CHARACTERS) {
+      let lowest = Infinity;
+      let standing = 0;
+      const motion = drive(character, flat, 0, 4.4, (t) => north(t < 2.6 ? 5.1 : 0), (m, _input, t) => {
+        if (t < 0.1) standing = pelvisHeight(m);
+        if (t > 2.4) lowest = Math.min(lowest, pelvisHeight(m));
+      });
+      // A runner's hips are a little lower than a walker's; a lunge would sink them much more.
+      expect(lowest / standing, character).toBeGreaterThan(0.88);
+      const [left, right] = motion.footwork.feet;
+      expect(left.planted && right.planted, character).toBe(true);
+      expect(left.spot.distanceTo(right.spot), character).toBeLessThan(0.4);
+    }
+  });
+
+
+  it('turns round into a run without crouching after the foot left behind, even at 20 pictures a second', () => {
+    // The controller turns a run round in less than a tenth of a second; the foot on the
+    // ground is soon far behind. It must push off rather than pull the hips down after it.
+    for (const character of CHARACTERS) {
+      for (const step of [STEP, 1 / 20]) {
+        for (const before of [1.5, 5.1]) {
+          let lowest = Infinity;
+          let standing = 0;
+          drive(character, flat, 0, 4.4, (t) => north(t < 2.4 ? before : -5.1), (m, _input, t) => {
+            if (t < 0.1) standing = pelvisHeight(m);
+            if (t >= 2.2) lowest = Math.min(lowest, pelvisHeight(m));
+          }, 0, undefined, { step, facesTravel: true });
+          expect(lowest, `${character}, ${before} m/s at ${Math.round(1 / step)} pictures a second`).toBeGreaterThan(standing * 0.85);
+        }
+      }
+    }
+  });
+  it('never moves a foot by a jump when starting, stopping, speeding up or turning', () => {
+    const plans: [string, (t: number) => [number, number]][] = [
+      ['starting to run', (t) => north(t < 0.5 ? 0 : 5.1)],
+      ['stopping a run', (t) => north(t < 2.6 ? 5.1 : 0)],
+      ['breaking into a run', (t) => north(t < 2.6 ? 1.5 : 5.1)],
+      ['turning while running', (t) => (t < 2.6 ? north(5.1) : [-5.1, 0])],
+    ];
+    for (const character of CHARACTERS) {
+      for (const [label, want] of plans) {
+        let fastest = 0;
+        const last: (Vector3 | null)[] = [null, null];
+        drive(character, flat, 0, 4.2, want, (motion, input) => {
+          (['left_foot', 'right_foot'] as const).forEach((name, side) => {
+            const ankle = motion.toWorld(motion.skeleton.places[motion.skeleton.number(name)], input.position, new Vector3());
+            const before = last[side];
+            if (before) fastest = Math.max(fastest, ankle.distanceTo(before));
+            last[side] = ankle;
+          });
+        }, 0.3);
+        // A running foot moves up to about twice as fast as the body: 16 cm in a sixtieth of a second.
+        expect(fastest, `${character}, ${label}`).toBeLessThan(0.2);
+      }
+    }
+  });
+
+  it('takes one stair with each step and keeps toes and heels off the edges', () => {
+    // Speeds on the wall's stairs, as the player's controller gives them: walking and running.
+    const cases = [
+      ['walking up', -0.77, 1.5, 8.5, 1, 0.01],
+      ['walking down', 1.0, -9.5, 7, 1, 0.01],
+      ['running up', -2.6, 1.5, 3.8, 2, 0.01],
+      ['running down', 3.4, -9.9, 3, 2, 0.05],
+    ] as const;
+    for (const character of CHARACTERS) {
+      for (const [label, speed, startZ, seconds, stairs, slack] of cases) {
+        let lowest = Infinity;
+        const landed: number[] = [];
+        const down = [true, true];
+        drive(character, staircase, startZ, seconds, () => [0, speed], (motion, input) => {
+          if (input.position.z > -0.6 || input.position.z < -9.4) return;
+          const ends = soleEnds(motion, input);
+          motion.footwork.feet.forEach((foot, side) => {
+            for (const point of [ends[side].tip, ends[side].heel]) lowest = Math.min(lowest, point.y - treadAt(point.z));
+            if (foot.planted && !down[side]) landed.push(Math.round((treadAt(foot.spot.z) - 20) / RISE));
+            down[side] = foot.planted;
+          });
+        }, 1.2);
+        const climbed = landed.slice(1).map((stair, i) => Math.abs(stair - landed[i]));
+        expect(landed.length, `${character}, ${label}`).toBeGreaterThan(4);
+        expect(climbed.every((count) => count === stairs), `${character}, ${label}: ${landed.join(' ')}`).toBe(true);
+        expect(lowest, `${character}, ${label}`).toBeGreaterThan(-slack);
+      }
+    }
+  });
+
+  it('side-steps without crossing the legs while walking', () => {
+    for (const character of CHARACTERS) {
+      // First person: the hips turn at most 48 degrees towards the way the body goes.
+      const facing = 48 * DEGREES;
+      let crossed = 0;
+      drive(character, flat, 0, 5, () => [-1.5, 0], (motion) => {
+        const [left, right] = motion.footwork.feet.map((foot) => (foot.planted ? foot.spot : foot.ankle));
+        // The body's left, in the world.
+        const apart = (left.x - right.x) * -Math.cos(facing) + (left.z - right.z) * Math.sin(facing);
+        if (apart < 0.05) crossed += 1;
+      }, 1.5, facing);
+      expect(crossed, character).toBe(0);
+    }
   });
 });
 
