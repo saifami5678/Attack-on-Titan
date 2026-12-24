@@ -12,6 +12,8 @@ export interface FigureShape {
   name: string;
   height: number;
   elderly: boolean;
+  /** A Titan without hair; townspeople always have some. */
+  bald: boolean;
   tool: Tool;
   eyes: Vector3;
   bones: RestBone[];
@@ -20,7 +22,11 @@ export interface FigureShape {
   positions: Float32Array;
   /** x, y, z and an unused fourth number per point. */
   normals: Int8Array;
-  /** Place in the picture (u, v), what the surface is made of, and how far it turns with the head. */
+  /**
+   * Place in the picture (u, v), what the surface is made of, and how far it turns with the
+   * head. A Titan's skin has no place in the picture: instead, how red it is (lips above one
+   * half) and how clearly veins show.
+   */
   details: Uint16Array;
   joints: Uint8Array;
   shares: Uint8Array;
@@ -33,7 +39,8 @@ interface Stored {
 }
 
 export interface FigureFile {
-  people: (Omit<FigureShape, 'eyes' | 'bones' | 'positions' | 'normals' | 'details' | 'joints' | 'shares' | 'triangles'> & {
+  people: (Omit<FigureShape, 'bald' | 'eyes' | 'bones' | 'positions' | 'normals' | 'details' | 'joints' | 'shares' | 'triangles'> & {
+    bald?: boolean;
     eyes: number[];
     bones: { name: string; parent: number; at: number[] }[];
     positions: Stored;
@@ -77,6 +84,7 @@ export function readFigures(description: FigureFile, numbers: ArrayBuffer): Figu
     name: person.name,
     height: person.height,
     elderly: person.elderly,
+    bald: person.bald ?? false,
     tool: person.tool,
     levels: person.levels,
     eyes: new Vector3().fromArray(person.eyes),

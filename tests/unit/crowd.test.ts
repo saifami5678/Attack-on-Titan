@@ -24,7 +24,8 @@ import {
   type FigureBody,
 } from '../../src/people/CrowdPoses';
 import { readFigures, type FigureFile, type FigureShape } from '../../src/people/Figures';
-import { bodyBounds } from '../../src/rendering/TitanDrawing';
+import { EYE_STEP, bodyBounds } from '../../src/rendering/TitanDrawing';
+import { TITAN_EYE_COLOURS } from '../../src/titans/TitanSystem';
 
 function loadFigures(kind: BodyKind = 'townsperson'): FigureShape[] {
   const [folder, file] = kind === 'titan' ? ['titans', 'titans'] : ['townspeople', 'townspeople'];
@@ -161,19 +162,50 @@ describe('Titans', () => {
     figures = loadFigures('titan');
   });
 
-  it('come in five smooth figures without clothes, tools or pictures', () => {
-    expect(figures.map(({ name }) => name)).toEqual(['lanky', 'heavy', 'broad', 'aged', 'slight']);
+  it('come in eight figures without clothes or tools, with eyes, eyebrows and mostly hair', () => {
+    expect(figures.map(({ name }) => name)).toEqual([
+      'lanky',
+      'heavy',
+      'broad',
+      'aged',
+      'slight',
+      'longarmed',
+      'bigheaded',
+      'stooped',
+    ]);
+    const file = JSON.parse(readFileSync('public/assets/models/titans/titans.json', 'utf8')) as { eyes: string[]; eyeStep: number };
+    expect(file.eyes).toHaveLength(TITAN_EYE_COLOURS);
+    expect(file.eyeStep).toBeCloseTo(EYE_STEP, 6);
     for (const figure of figures) {
       expect(figure.tool).toBeNull();
       const counts = figure.levels.map(({ count }) => count);
       expect(counts).toHaveLength(4);
       counts.slice(1).forEach((count, i) => expect(count).toBeLessThan(counts[i]));
-      // Skin (0) and eyes (4) only.
-      const surfaces = new Set(Array.from({ length: figure.details.length / 4 }, (_, i) => figure.details[i * 4 + 2]));
-      expect([...surfaces].sort()).toEqual([0, 4]);
-      expect(figure.height).toBeGreaterThan(1.6);
-      expect(figure.height).toBeLessThan(2.05);
+      // Skin (0), hair (3) unless bald, eyes (4) and eyebrows (5).
+      const points = figure.details.length / 4;
+      const surfaces = new Set(Array.from({ length: points }, (_, i) => figure.details[i * 4 + 2]));
+      expect([...surfaces].sort()).toEqual(figure.bald ? [0, 4, 5] : [0, 3, 4, 5]);
+      // The eyes point at the first eye colour in the shared picture.
+      for (let i = 0; i < points; i += 1) {
+        if (figure.details[i * 4 + 2] !== 4) continue;
+        const u = figure.details[i * 4] / 65535;
+        const v = figure.details[i * 4 + 1] / 65535;
+        expect(u).toBeGreaterThanOrEqual(0);
+        expect(u).toBeLessThanOrEqual(EYE_STEP + 1e-4);
+        expect(v).toBeGreaterThanOrEqual(0.5 - 1e-4);
+        expect(v).toBeLessThanOrEqual(0.5 + EYE_STEP + 1e-4);
+      }
+      // Some skin is redder, some has veins, and the lips are marked above one half.
+      const skin = Array.from({ length: points }, (_, i) => i).filter((i) => figure.details[i * 4 + 2] === 0);
+      const red = skin.map((i) => figure.details[i * 4] / 65535);
+      expect(red.filter((value) => value > 0.5).length).toBeGreaterThan(20);
+      expect(red.filter((value) => value > 0.1 && value <= 0.5).length).toBeGreaterThan(100);
+      expect(skin.filter((i) => figure.details[i * 4 + 1] / 65535 > 0.5).length).toBeGreaterThan(100);
+      expect(figure.height).toBeGreaterThan(1.5);
+      expect(figure.height).toBeLessThan(2.1);
     }
+    // Old figures for grey hair.
+    expect(figures.some(({ elderly }) => elderly)).toBe(true);
   });
 
   it('walk in loops, and reach down to the ground in front with the right hand while the feet stay put', () => {

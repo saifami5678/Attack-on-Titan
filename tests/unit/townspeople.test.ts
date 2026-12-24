@@ -5,7 +5,7 @@ import { beforeAll, describe, expect, it } from 'vitest';
 import { DEFAULT_SETTINGS } from '../../src/core/Configuration';
 import { CLIP, REACH_LOWEST, TITAN_CLIP, TITAN_WALKING_SPEED } from '../../src/people/Clips';
 import { Population } from '../../src/people/town/Population';
-import { FIGURES, dutyAt } from '../../src/people/town/Residents';
+import { FIGURES, HAIR_COLOURS, dutyAt } from '../../src/people/town/Residents';
 import { planTownLife, type TownLife } from '../../src/people/town/TownLife';
 import { SimulationClock } from '../../src/simulation/SimulationClock';
 import { generateTerrain, sampleHeight } from '../../src/world/TerrainGenerator';
@@ -17,6 +17,8 @@ import {
   FOLLOW_PACE,
   KNIFE_REACH,
   MOST_TITANS,
+  TITAN_EYE_COLOURS,
+  TITAN_SKIN_TONES,
   TitanSystem,
   cutsToFell,
   type Titan,
@@ -195,13 +197,13 @@ describe('a day in the town', () => {
 // ---- Titans ------------------------------------------------------------------------------
 
 interface TitanFile {
-  people: { name: string; height: number; eyes: number[]; bones: { name: string; at: number[] }[] }[];
+  people: { name: string; height: number; elderly: boolean; eyes: number[]; bones: { name: string; at: number[] }[] }[];
 }
 const TITAN_FIGURES: TitanFigure[] = (
   JSON.parse(readFileSync('public/assets/models/titans/titans.json', 'utf8')) as TitanFile
-).people.map(({ name, height, eyes, bones }) => {
+).people.map(({ name, height, elderly, eyes, bones }) => {
   const neck = bones.find((bone) => bone.name === 'neck')!.at;
-  return { name, height, eyes: eyes[1], stride: 1.3, neck: { y: neck[1], z: neck[2] } };
+  return { name, height, elderly, eyes: eyes[1], stride: 1.3, neck: { y: neck[1], z: neck[2] } };
 });
 
 /** The townspeople and the Titans of one world, connected as WorldManager does it. */
@@ -280,9 +282,24 @@ describe('the Titans', () => {
   it('are the same Titans for the same world, ten to twenty of them each day, none faster than a running person', () => {
     const one = new TitanSystem(titanLand, TITAN_FIGURES, createClock(9), SEED);
     const two = new TitanSystem(titanLand, TITAN_FIGURES, createClock(9), SEED);
-    expect(one.titans.map(({ height, figure, colour }) => [height, figure, colour])).toEqual(
-      two.titans.map(({ height, figure, colour }) => [height, figure, colour]),
+    expect(one.titans.map(({ height, figure, looks }) => [height, figure, looks])).toEqual(
+      two.titans.map(({ height, figure, looks }) => [height, figure, looks]),
     );
+    // Each looks like nobody else: skin, hair and eyes of its own, grey or white hair when old.
+    const looks = one.titans.map(({ looks }) => looks);
+    for (const titan of one.titans) {
+      const { skin, hair, eyes, marks } = titan.looks;
+      expect(skin).toBeGreaterThanOrEqual(0);
+      expect(skin).toBeLessThanOrEqual(TITAN_SKIN_TONES.length - 1);
+      expect(Number.isInteger(hair) && hair >= 0 && hair < HAIR_COLOURS.length).toBe(true);
+      expect(Number.isInteger(eyes) && eyes >= 0 && eyes < TITAN_EYE_COLOURS).toBe(true);
+      expect(marks).toBeGreaterThanOrEqual(0);
+      expect(marks).toBeLessThan(1);
+      if (TITAN_FIGURES[titan.figure].elderly) expect(hair).toBeGreaterThanOrEqual(6);
+    }
+    expect(new Set(looks.map(({ hair }) => hair)).size).toBeGreaterThan(2);
+    expect(new Set(looks.map(({ eyes }) => eyes)).size).toBeGreaterThan(1);
+    expect(Math.max(...looks.map(({ skin }) => skin)) - Math.min(...looks.map(({ skin }) => skin))).toBeGreaterThan(2);
     const running = DEFAULT_SETTINGS.walkSpeed * DEFAULT_SETTINGS.sprintMultiplier;
     for (const titan of one.titans) {
       expect(titan.height).toBeGreaterThanOrEqual(5);
@@ -663,7 +680,7 @@ describe('fighting a Titan', () => {
     expect(next.generation).toBe(1);
     expect(next.active).toBe(false);
     expect(next.returnIn).toBeGreaterThan(100);
-    expect([next.height, next.figure, next.colour]).not.toEqual([titan.height, titan.figure, titan.colour]);
+    expect([next.height, next.figure, next.looks]).not.toEqual([titan.height, titan.figure, titan.looks]);
     // The same world gives the same one.
     const again = meadowTitan(25);
     for (let i = 0; i < needed; i += 1) again.world.titans.cut(fromNape(again.world.titans, again.titan, 0.8));

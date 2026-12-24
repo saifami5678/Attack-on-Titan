@@ -892,14 +892,24 @@ await check('the knives slash at F; behind a Titan, hooked to its neck, they cut
     expect((await sound()).knifeSounds > heard, 'no slash was heard');
     expect((await cuts()) === 0, 'a slash in the air cut the Titan');
     // A hook in the back of its neck, reeled in. Turning the view swings the camera round
-    // behind the player, which moves the eye, so it aims again until the mark says it holds.
+    // behind the player, which moves the eye, so it aims again until the view points at the
+    // neck and the mark says it holds (the land behind the Titan holds too).
     let aim = '';
-    for (let attempt = 0; attempt < 6 && aim !== 'holds'; attempt += 1) {
+    let off = Infinity;
+    for (let attempt = 0; attempt < 10 && (aim !== 'holds' || off > 0.02); attempt += 1) {
       await lookAt(await nape());
       await wait(500);
       aim = (await app.status()).gear.aim;
+      off = await page.evaluate((id) => {
+        const { engine } = window.titanWorld;
+        const { titans } = engine.world;
+        const at = titans.napeOf(titans.titans.find((t) => t.id === id));
+        const to = new engine.eye.constructor(at.x - engine.eye.x, at.y - engine.eye.y, at.z - engine.eye.z);
+        return engine.rig.forward.angleTo(to);
+      }, titan.id);
     }
-    if (aim !== 'holds') await page.screenshot({ path: join(OUTPUT, 'knives-aim.png') });
+    if (aim !== 'holds' || off > 0.02) await page.screenshot({ path: join(OUTPUT, 'knives-aim.png') });
+    expect(off <= 0.02, `the view could not be turned to the back of the neck (${off.toFixed(2)} rad away)`);
     expect(aim === 'holds', `aimed at the back of the neck, the mark says a hook ${aim}`);
     await page.keyboard.down('KeyE');
     await page.keyboard.down('Space');

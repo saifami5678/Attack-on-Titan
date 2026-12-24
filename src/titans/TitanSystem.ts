@@ -70,14 +70,56 @@ export function cutsToFell(height: number): number {
   return 2 + Math.round(height / 6);
 }
 
-/** Mannequin colours: how much light the skin gives back, in red, green and blue. */
-export const TITAN_COLOURS: readonly (readonly [number, number, number])[] = [
-  [0.62, 0.58, 0.54],
-  [0.5, 0.38, 0.28],
-  [0.3, 0.3, 0.31],
-  [0.36, 0.24, 0.15],
-  [0.12, 0.075, 0.05],
+/**
+ * Skin tones from pale to dark: how much light the skin gives back, in red, green and blue
+ * (after the measured reflectance of human skin). A Titan's tone lies anywhere between two
+ * neighbours.
+ */
+export const TITAN_SKIN_TONES: readonly (readonly [number, number, number])[] = [
+  [0.7, 0.47, 0.38],
+  [0.64, 0.41, 0.3],
+  [0.54, 0.36, 0.24],
+  [0.44, 0.285, 0.18],
+  [0.29, 0.165, 0.1],
+  [0.165, 0.088, 0.05],
+  [0.09, 0.046, 0.028],
 ];
+/** Eye colours in the Titans' picture (see tools/build-titans.mjs): brown, light brown, blue-green, grey. */
+export const TITAN_EYE_COLOURS = 4;
+/** Hair colours, numbered as HAIR_COLOURS of the townspeople: black to blond, and how often each comes. */
+const HAIR_SHARES = [3, 4, 3, 2, 1, 1];
+/** Grey and white, for old Titans. */
+const OLD_HAIR = [6, 7];
+
+/** How one Titan looks, apart from its figure and size. */
+export interface TitanLooks {
+  /** Place among TITAN_SKIN_TONES, between 0 and the last one. */
+  skin: number;
+  /** Number in HAIR_COLOURS. */
+  hair: number;
+  /** Number among the eye colours. */
+  eyes: number;
+  /** 0 to 1: moves the blotches and veins, so that no two Titans share them. */
+  marks: number;
+}
+
+/** Chooses a Titan's looks; darker skin mostly comes with brown eyes. */
+export function chooseLooks(random: SeededRandom, elderly: boolean): TitanLooks {
+  const skin = random.next() * (TITAN_SKIN_TONES.length - 1);
+  const dark = skin / (TITAN_SKIN_TONES.length - 1);
+  const light = random.next();
+  const eyes = light < 0.45 + 0.5 * dark ? 0 : light < 0.7 + 0.25 * dark ? 1 : light < 0.88 + 0.1 * dark ? 2 : 3;
+  let hair: number;
+  if (elderly) hair = OLD_HAIR[Math.floor(random.next() * OLD_HAIR.length)];
+  else {
+    // Fair hair only on lighter skin.
+    const shares = HAIR_SHARES.map((share, i) => (i >= 3 ? share * (1 - dark) ** 2 : share));
+    let left = random.next() * shares.reduce((sum, share) => sum + share, 0);
+    hair = shares.findIndex((share) => (left -= share) < 0);
+    if (hair < 0) hair = 0;
+  }
+  return { skin, hair, eyes, marks: random.next() };
+}
 
 const ease = (rate: number, seconds: number): number => 1 - Math.exp(-rate * seconds);
 const clamp = (value: number, low: number, high: number): number => Math.min(high, Math.max(low, value));
@@ -97,6 +139,8 @@ export interface Bystander extends Body {
 /** What the Titans need to know about each figure made by tools/build-titans.mjs. */
 export interface TitanFigure extends BodyMeasures {
   name: string;
+  /** Old figures have grey or white hair. */
+  elderly?: boolean;
   /** Metres covered by one round of the walking movement at size 1. */
   stride: number;
 }
@@ -165,17 +209,20 @@ export class Titan implements BodyState, Carrier {
    * @param generation 0 for the first Titan in its place, then 1 for the one that comes after
    *   it fell, and so on; each looks different
    */
+  readonly looks: TitanLooks;
+
   constructor(
     readonly id: number,
     readonly figure: number,
-    readonly colour: number,
     /** Its body, for what touches it. */
     readonly shape: TitanShape,
     seed: string,
     readonly generation = 0,
+    elderly = false,
   ) {
     const name = generation === 0 ? `${id}` : `${id}/${generation}`;
     this.random = new SeededRandom(hashText(`titan/${seed}/${name}`));
+    this.looks = chooseLooks(new SeededRandom(hashText(`titan skin/${seed}/${name}`)), elderly);
     // Half of them between eight and seventeen metres; a few small ones and a few of over
     // twenty. Even the biggest walks slower than a running person (see the tests).
     const pick = new SeededRandom(hashText(`titan looks/${seed}/${name}`));
@@ -314,8 +361,7 @@ export class TitanSystem implements SimulationSystem {
     const name = generation === 0 ? `${id}` : `${id}/${generation}`;
     const { figures, seed } = this;
     const figure = hashText(`titan figure/${seed}/${name}`) % figures.length;
-    const colour = hashText(`titan colour/${seed}/${name}`) % TITAN_COLOURS.length;
-    return new Titan(id, figure, colour, this.shapes[figure], seed, generation);
+    return new Titan(id, figure, this.shapes[figure], seed, generation, figures[figure].elderly);
   }
 
   /** How many Titans roam on a day of the world. */

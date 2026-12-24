@@ -326,16 +326,16 @@ export class WorldManager implements SimulationSystem {
     const folk = await this.townsfolk;
     if (folk && this.townspeople) await this.dressCrowd(folk, preset);
     const titanFolk = await this.titanFolk;
-    if (titanFolk && this.titanSystem) this.drawTitans(titanFolk, preset);
+    if (titanFolk && this.titanSystem) await this.drawTitans(titanFolk, preset);
   }
 
   /** Plans where Titans can walk in this world, and puts the Titans of the day in the land. */
   private async releaseTitans(data: WorldData, folk: Townsfolk, preset: QualityPreset): Promise<void> {
     const land = new TitanLand(data, data.plan);
-    const figures = folk.shapes.map(({ name, height, eyes, bones }, index) => {
+    const figures = folk.shapes.map(({ name, height, eyes, bones, elderly }, index) => {
       const neck = bones.find((bone) => bone.name === 'neck');
       if (!neck) throw new Error(`The Titan figure ${name} has no neck bone`);
-      return { name, height, eyes: eyes.y, stride: folk.strides[index], neck: { y: neck.at.y, z: neck.at.z } };
+      return { name, height, elderly, eyes: eyes.y, stride: folk.strides[index], neck: { y: neck.at.y, z: neck.at.z } };
     });
     const titans = new TitanSystem(land, figures, this.clock, data.seed);
     const people = this.townspeople;
@@ -345,12 +345,12 @@ export class WorldManager implements SimulationSystem {
       titans.bystanders = people.people;
     }
     this.titanSystem = titans;
-    this.drawTitans(folk, preset);
+    await this.drawTitans(folk, preset);
   }
 
-  private drawTitans(folk: Townsfolk, preset: QualityPreset): void {
+  private async drawTitans(folk: Townsfolk, preset: QualityPreset): Promise<void> {
     this.titanPoses ??= createPoseTexture(folk.poses);
-    const drawing = new TitanDrawing(folk.shapes, this.titanPoses, this.uniforms, preset);
+    const drawing = await TitanDrawing.create(folk.shapes, this.titanPoses, this.uniforms, preset);
     this.removeTitanDrawing();
     this.titanDrawing = drawing;
     this.scene.add(drawing.group);

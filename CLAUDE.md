@@ -46,8 +46,10 @@ The owner set the order of Phases 2 to 4; the rest follows the original plan and
    realism: a denser town of four and five storeys near the market, a 40 m wall with grander
    gatehouses, livelier streets, and sharper pictures on Balanced and High.
    Owner's choices: a caught player fades out and wakes up safe inside the walls, with no gore;
-   Titans are original, smooth like mannequins and unclothed; music and sounds are CC0
-   recordings.
+   Titans are original and unclothed; music and sounds are CC0 recordings. Owner's request of
+   2026-12-23, in this order: realistic Titans (chosen: real skin, muscles and faces with the
+   chest and the part between the legs plain, hair, more kinds of bodies), then speed work,
+   then a richer day and night sky (sunrise and sunset colours, a slow twilight, more stars).
 4. **Storyline** (owner's request; needs its own plan)
 5. Streaming of more regions, advanced simulation, persistence, refinement
 
@@ -93,7 +95,7 @@ addresses that start with `/`.
 | `src/audio` | Everything heard: wind made in code, animals, water, footsteps, the knives (made in code, `KnifeSounds.ts`), music (`SoundSystem.ts` connects them) |
 | `src/input`, `src/ui`, `src/storage` | Keys and mouse, menus and panels, saved settings, the kept world (`WorldStore.ts`) and downloads kept in the browser (`Downloads.ts`) |
 | `src/workers` | Background threads; messages are typed in `protocol.ts` |
-| `tools` | One-off scripts that turned downloaded CC0 files into the people (`build-human`, `build-townspeople`, `townspeople-pictures`), the Titans (`build-titans`) and tree pictures, packed the materials (`pack-materials`), and shortened two recordings (`cut-mp3`); `world-version.mjs` is used by every build |
+| `tools` | One-off scripts that turned downloaded CC0 files into the people (`build-human`, `build-townspeople`, `townspeople-pictures`), the Titans (`build-titans`, `titans-pictures`) and tree pictures, packed the materials (`pack-materials`), and shortened two recordings (`cut-mp3`); `world-version.mjs` is used by every build |
 | `art/materials` | The original ground and building photos with their sources; the game reads the packed copies in `public/assets/materials` |
 
 ## Design decisions worth knowing
@@ -215,7 +217,15 @@ addresses that start with `/`.
   `TitanSystem.player` is set by `Engine` only in Play mode, and `onCatch` starts the
   fade-out, the move to `WorldManager.findSafePlace` and `forget()`. Titans are drawn with
   the townspeople's baked-pose shader code (`POSE_FUNCTIONS` in `CrowdMaterial.ts`), with
-  their own pose texture: walk, stand, reach and fall (`TITAN_CLIP`). Their solid body
+  their own pose texture: walk, stand, reach and fall (`TITAN_CLIP`). Their looks: eight
+  figures (`tools/build-titans.mjs`) whose hair, eyebrows and eyes share one picture
+  (`titans_colour.jpg`, loaded at twice `preset.crowd.textureSize`, at most 2048). The skin
+  has no picture: the build stores per point how red it is (lips above one half) and how
+  thin (veins), and `TitanDrawing`'s shader makes blotches, spots, veins and, close by on
+  glossy presets, fine bumps (`TITAN_BUMPS`) from noise on the body at rest, so they move
+  with it. Each Titan's `looks` (`chooseLooks`) are a tone between two `TITAN_SKIN_TONES`,
+  a hair colour of the townspeople's `HAIR_COLOURS` (grey or white for old figures), an
+  eye colour (an offset of `EYE_STEP` in the picture) and a shift of the marks. Their solid body
   (`TitanBody.ts`, `TitanShape`) is a few capsules and a ball in shares of the height, bent
   with the reach (`reachBend`), plus one lying capsule once fallen; `firstOnRay` finds it for
   hooks and the aim mark, and `fend` pushes the player's three body balls out of it before

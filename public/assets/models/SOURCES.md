@@ -33,19 +33,26 @@ this project's own code (`src/people/CrowdPoses.ts`).
 
 ## Titans (`titans/`)
 
-`titans.bin` and `titans.json` hold the five Titan figures (lanky, heavy, broad, aged and
-slight). They were made by `tools/build-titans.mjs` from the same CC0 data as the people
-above: the base body, the body-shape targets for sex, age, muscle, weight and height, the
-skeleton, and the eyes `low-poly` from `makehuman_system_assets_cc0.zip`. No skin
-pictures, hair or clothes are used.
+`titans.bin` and `titans.json` hold the eight Titan figures (lanky, heavy, broad, aged,
+slight, long-armed, big-headed and stooped); `titans_colour.jpg` and `titans_detail.jpg`
+are the one picture they share for hair, eyebrows and eyes. They were made by
+`tools/build-titans.mjs` and `tools/titans-pictures.mjs` from the same CC0 data as the
+people above (downloaded again 2026-12-24):
 
-How they were changed: each body is a mix of the male and female shapes of one build; the
-skin of the trunk, arms and legs is smoothed until no detail of a real body is left
-(nipples, navel and groin are pressed flat), so that they look like shop mannequins; holes
-that the people's build leaves under the clothes are closed; the soles of the feet are
-set on the ground. Their colours are chosen by the game. Their movements (walking,
-standing, reaching down) are calculated by this project's own code
-(`src/people/CrowdPoses.ts`), and their footsteps are made in code
+| What | From | Licence |
+|---|---|---|
+| Base body, skeleton, body-shape targets for sex, age, muscle, weight and height, and the targets for body measures, head, neck, stomach, torso, nose, chin, ears, cheeks, eyes, mouth, forehead, arms, legs and eyebrows | `makehuman/data` in https://github.com/makehumancommunity/makehuman | CC0, see `LICENSE.ASSETS.md` in that repository |
+| Hair `short01` to `short04`, `ponytail01`, `long01`, `afro01`; eyebrows `eyebrow001`, `eyebrow002`, `eyebrow005`, `eyebrow007`, `eyebrow009` to `eyebrow012`; eyes `low-poly` with the eye colours `brown`, `brownlight`, `bluegreen` and `grey` | `makehuman_system_assets_cc0.zip` (see above; each file says it "was explicitly released as CC0 in september 2020") | CC0 |
+
+No skin pictures or clothes are used. How they were changed: each body is a mix of the male
+and female shapes of one build, with its own face and proportions (some odd, such as long
+arms or a big head); the chest and the part between the legs are pressed and smoothed
+plain; holes that the people's build leaves under the clothes are closed; the soles of the
+feet are set on the ground. Hair and eyebrows are painted grey, so that the game can give
+each Titan its own hair colour. The skin is not a picture: the build marks where lips,
+redder skin and veins are, and the game draws the skin from that, with its own tone for
+every Titan. Their movements (walking, standing, reaching down, falling) are calculated by
+this project's own code (`src/people/CrowdPoses.ts`), and their footsteps are made in code
 (`src/audio/TitanSteps.ts`).
 
 The Titans are original designs: they do not copy the giants of any film, series, book or
@@ -55,5 +62,5 @@ Not used: MakeHuman's program code (AGPL) and the walking animations that come w
 (`animations/walks/*.bvh`, AGPL). Every movement of the people in this world (walking,
 running, jumping, swimming) is calculated by this project's own code in `src/people`.
 
-The two people, the nine townspeople and the five Titans are original: they do not depict any real person
+The two people, the nine townspeople and the eight Titans are original: they do not depict any real person
 or any character from a film, series or game.

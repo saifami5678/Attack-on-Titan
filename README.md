@@ -62,8 +62,12 @@ faster on small computers.
 
 - **Titans:** ten to twenty giants roam the land outside the walls; each day of the world
   brings a different number. They are drawn to the town, so most of them stay within about
-  800 metres of the wall. They are 5 to 22 metres tall, smooth and unclothed like shop
-  mannequins, in five original body shapes and five skin colours. They wander across the
+  800 metres of the wall. They are 5 to 22 metres tall and unclothed, in eight original
+  body shapes, some with odd proportions (long arms, a big head, a stoop). Each has its own
+  natural skin tone, hair colour and eye colour, and its own face. Their skin is uneven like
+  real skin, redder on the cheeks, ears, knuckles and knees, with faint veins on the arms
+  and legs; close up on Balanced and High it shows fine bumps. The chest and the part
+  between the legs are plain. They wander across the
   meadows, rest, and often come to stand at the wall and stare up at it. They never get
   past the wall, and they keep well away from the two gates. The wall is 40 metres high, so
   they cannot be seen from the streets: climb the stairs to the top of the wall, or fly up
