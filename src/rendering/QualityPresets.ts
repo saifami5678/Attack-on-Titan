@@ -63,6 +63,12 @@ export interface QualityPreset {
   contactShading: boolean;
   /** How carefully water looks for the hills and walls it reflects. */
   mirrorSteps: number;
+  /**
+   * Leaves are lit once per corner of each leaf card instead of once per pixel, and look once
+   * into the shadow map instead of five times. Among trees that saves a sixth or more of the
+   * graphics chip's time; the edges of shadows on leaves are a little harder.
+   */
+  simpleLeaves: boolean;
 }
 
 export const QUALITY_PRESETS: Readonly<Record<QualityLevel, QualityPreset>> = {
@@ -101,6 +107,7 @@ export const QUALITY_PRESETS: Readonly<Record<QualityLevel, QualityPreset>> = {
     bloom: false,
     contactShading: false,
     mirrorSteps: 6,
+    simpleLeaves: true,
   },
   performance: {
     label: 'Performance',
@@ -135,6 +142,7 @@ export const QUALITY_PRESETS: Readonly<Record<QualityLevel, QualityPreset>> = {
     bloom: false,
     contactShading: false,
     mirrorSteps: 11,
+    simpleLeaves: true,
   },
   balanced: {
     label: 'Balanced',
@@ -168,6 +176,7 @@ export const QUALITY_PRESETS: Readonly<Record<QualityLevel, QualityPreset>> = {
     bloom: true,
     contactShading: false,
     mirrorSteps: 22,
+    simpleLeaves: false,
   },
   high: {
     label: 'High Quality',
@@ -201,5 +210,6 @@ export const QUALITY_PRESETS: Readonly<Record<QualityLevel, QualityPreset>> = {
     bloom: true,
     contactShading: true,
     mirrorSteps: 34,
+    simpleLeaves: false,
   },
 };

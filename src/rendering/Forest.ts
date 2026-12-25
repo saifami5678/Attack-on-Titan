@@ -77,7 +77,10 @@ export class Forest {
       uTreePictures: { value: texture },
       uTreeFade: { value: new Vector4(solid * (1 - FADE_SHARE), solid, 1, 0) },
     };
-    this.materials = [createTreeMaterial(uniforms, this.own, false), createTreeMaterial(uniforms, this.own, true)];
+    this.materials = [
+      createTreeMaterial(uniforms, this.own, false, preset.simpleLeaves),
+      createTreeMaterial(uniforms, this.own, true, preset.simpleLeaves),
+    ];
     this.depthMaterial = createTreeDepthMaterial(uniforms, this.own);
 
     const room = (radius: number): number => Math.ceil((Math.PI * radius * radius) / 45 + 20);

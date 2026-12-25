@@ -184,6 +184,7 @@ All settings are in the main menu and are remembered after you close the browser
   - *Lowest*: for old or very weak computers. Fewer pixels, simpler shadows, grass, trees,
     townspeople and lake, so the picture is plainer but smoother.
   - *Performance*: for tablets and laptops with built-in graphics, such as a Surface Go.
+    Here and on Lowest, leaves are lit more simply, which makes forests about a sixth faster.
   - *Balanced*: for mid-range PCs.
   - *High Quality*: for PCs with a separate graphics card.
 

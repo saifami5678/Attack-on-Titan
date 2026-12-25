@@ -350,3 +350,14 @@ of the eyes (no faster), and drawing tree depth first so that only the nearest l
 lit (no faster, presumably because the leaf shader must still discard). Compare versions
 by switching them back and forth in one sitting; this machine's speed drifts too much for
 anything else.
+
+On Lowest and Performance, leaves are lit at the corners of their cards and look once into
+the shadow map (`preset.simpleLeaves`, the defines `TREE_VERTEX_LIGHT` and
+`TREE_QUICK_SHADOW` in `TreeMaterial.ts`); bark keeps three.js's lighting. Measured on
+2026-12-25 by switching it in turns: under trees 53 to 62 ms instead of 65 to 68, at the
+lake shore 31 to 40 ms instead of 38 to 48, and the pictures look the same. Also measured
+then, and not worth changing: drawing the sun's shadow map costs 0 to 2 ms in town and about
+5 ms at the lake shore; bringing solid trees in from 42 to 24 m saves only about a tenth; the
+sky and mountain-shadow calculation takes 40 to 60 ms in a browser worker (0.5 to 3 s while
+the game runs, because it waits for the processor), once every 1.6 s at the usual clock
+speed, and switching it off changed the frame time by about 1 ms.

@@ -73,6 +73,82 @@ const WIND = /* glsl */ `
 	transformed += ( vec4( windPush, 0.0 ) * instanceMatrix ).xyz / ( treeSize * length( instanceMatrix[ 0 ].xyz ) );
 `;
 
+/**
+ * The shadow on trees. With TREE_QUICK_SHADOW one filtered look into the shadow map instead
+ * of three.js's five: leaves are a jumble of small cards, so softer edges are not missed.
+ */
+const LEAF_SHADOW = /* glsl */ `
+#if defined( USE_SHADOWMAP ) && NUM_DIR_LIGHT_SHADOWS > 0 && defined( SHADOWMAP_TYPE_PCF )
+	float leafShadow( sampler2DShadow shadowMap, vec2 shadowMapSize, float shadowIntensity, float shadowBias, float shadowRadius, vec4 shadowCoord ) {
+		#ifdef TREE_QUICK_SHADOW
+			shadowCoord.xyz /= shadowCoord.w;
+			#ifdef USE_REVERSED_DEPTH_BUFFER
+				shadowCoord.z -= shadowBias;
+			#else
+				shadowCoord.z += shadowBias;
+			#endif
+			if ( shadowCoord.x < 0.0 || shadowCoord.x > 1.0 || shadowCoord.y < 0.0 || shadowCoord.y > 1.0 || shadowCoord.z > 1.0 ) return 1.0;
+			return mix( 1.0, texture( shadowMap, shadowCoord.xyz ), shadowIntensity );
+		#else
+			return getShadow( shadowMap, shadowMapSize, shadowIntensity, shadowBias, shadowRadius, shadowCoord );
+		#endif
+	}
+#else
+	#define leafShadow getShadow
+#endif
+`;
+
+/**
+ * With TREE_VERTEX_LIGHT, leaves are lit at the corners of their cards: the same sums as
+ * three.js's Lambert lighting and the additions below (dimming inside the crown, light
+ * bounced between leaves, sunlight shining through), split into the part that sunlight
+ * reaching the leaf adds and the part that is always there. Leaves are lit as part of a soft
+ * round crown, so the light hardly changes across one card. Only the shadow is looked up for
+ * every pixel.
+ */
+const LEAF_LIGHT_VERTEX = /* glsl */ `
+	#ifdef TREE_VERTEX_LIGHT
+	{
+		vec3 crownNormal = normalize( vNormal );
+		float shade = aTraits.y;
+		vec3 irradiance = getAmbientLightIrradiance( ambientLightColor );
+		#if defined( USE_LIGHT_PROBES )
+			irradiance += getLightProbeIrradiance( lightProbe, crownNormal );
+		#endif
+		vLeafAlways = irradiance * RECIPROCAL_PI * shade + uLightColour * vTreeSunlight * vec3( 1.0, 1.05, 0.7 ) * 0.035 * shade;
+		vLeafSunlit = vec3( 0.0 );
+		#if NUM_DIR_LIGHTS > 0
+			vec3 towardLight = directionalLights[ 0 ].direction;
+			float facing = saturate( dot( crownNormal, towardLight ) );
+			float behind = max( 0.0, dot( normalize( -mvPosition.xyz ), -towardLight ) );
+			vec3 through = floor( aTraits.x + 0.5 ) > 0.5 ? vec3( 1.1, 1.2, 0.5 ) : vec3( 0.6, 0.7, 0.4 );
+			vLeafSunlit = directionalLights[ 0 ].color * vTreeSunlight * (
+				facing * RECIPROCAL_PI * mix( 0.35, 1.0, shade ) + through * ( 0.04 + 0.34 * behind * behind * behind ) * shade
+			);
+		#endif
+	}
+	#endif
+`;
+
+/** The rest of the picture for a leaf lit by LEAF_LIGHT_VERTEX; bark goes on to three.js's lighting. */
+const LEAF_LIGHT_FRAGMENT = /* glsl */ `
+	#ifdef TREE_VERTEX_LIGHT
+		if ( leafLayer < 1.5 ) {
+			float leafSun = 1.0;
+			#if defined( USE_SHADOWMAP ) && NUM_DIR_LIGHT_SHADOWS > 0
+				if ( receiveShadow ) leafSun = leafShadow( directionalShadowMap[ 0 ], directionalLightShadows[ 0 ].shadowMapSize, directionalLightShadows[ 0 ].shadowIntensity, directionalLightShadows[ 0 ].shadowBias, directionalLightShadows[ 0 ].shadowRadius, vDirectionalShadowCoord[ 0 ] );
+			#endif
+			vec3 outgoingLight = diffuseColor.rgb * ( vLeafAlways + vLeafSunlit * leafSun );
+			#include <opaque_fragment>
+			#include <tonemapping_fragment>
+			#include <colorspace_fragment>
+			#include <premultiplied_alpha_fragment>
+			#include <dithering_fragment>
+			return;
+		}
+	#endif
+`;
+
 const VERTEX_DECLARATIONS = /* glsl */ `
 attribute vec3 aTraits;
 varying vec2 vLeafUv;
@@ -85,9 +161,12 @@ export function createTreeMaterial(
   uniforms: WorldUniforms,
   own: TreeUniforms,
   fading: boolean,
+  /** QualityPreset.simpleLeaves */
+  simpleLeaves: boolean,
 ): MeshLambertMaterial {
   const material = new MeshLambertMaterial({ side: DoubleSide });
   material.name = fading ? 'TreeMiddle' : 'TreeNear';
+  if (simpleLeaves) material.defines = { TREE_QUICK_SHADOW: '', TREE_VERTEX_LIGHT: '' };
   material.onBeforeCompile = (shader) => {
     applyWorldShading(shader, uniforms, {
       sunlightFromVertex: 'vTreeSunlight',
@@ -97,6 +176,10 @@ varying vec2 vLeafTraits;
 varying float vTreeSunlight;
 varying vec2 vTreeVariety;
 varying float vTreeFade;
+#ifdef TREE_VERTEX_LIGHT
+	varying vec3 vLeafAlways;
+	varying vec3 vLeafSunlit;
+#endif
 ${TREE_PICTURE_FUNCTIONS}`,
     });
     Object.assign(shader.uniforms, own);
@@ -110,10 +193,17 @@ uniform vec4 uTreeFade;
 varying float vTreeSunlight;
 varying vec2 vTreeVariety;
 varying float vTreeFade;
+#ifdef TREE_VERTEX_LIGHT
+	#include <lights_pars_begin>
+	uniform vec3 uLightColour;
+	varying vec3 vLeafAlways;
+	varying vec3 vLeafSunlit;
+#endif
 ${CLOUD_FUNCTIONS}
 ${SUNLIGHT_FUNCTIONS}
 ${TREE_VARIETY}`,
     );
+    vertex = replaceOnce(vertex, '#include <fog_vertex>', `${LEAF_LIGHT_VERTEX}\n#include <fog_vertex>`);
     vertex = replaceOnce(
       vertex,
       '#include <begin_vertex>',
@@ -128,6 +218,8 @@ ${TREE_VARIETY}`,
     shader.vertexShader = vertex;
 
     let fragment = shader.fragmentShader;
+    fragment = replaceOnce(fragment, '#include <shadowmap_pars_fragment>', `#include <shadowmap_pars_fragment>\n${LEAF_SHADOW}`);
+    fragment = replaceOnce(fragment, 'getShadow( directionalShadowMap[ i ]', 'leafShadow( directionalShadowMap[ i ]');
     fragment = replaceOnce(
       fragment,
       '#include <map_fragment>',
@@ -143,7 +235,8 @@ ${TREE_VARIETY}`,
 	}
 	if ( leafLayer < 1.5 && leafAlpha < 0.42 ) discard;
 	diffuseColor.rgb = treeColour( picture, leafLayer, vTreeVariety );
-	float leafShade = vLeafTraits.y;`,
+	float leafShade = vLeafTraits.y;
+	${LEAF_LIGHT_FRAGMENT}`,
     );
     fragment = replaceOnce(
       fragment,
@@ -183,7 +276,7 @@ ${TREE_VARIETY}`,
     );
     shader.fragmentShader = fragment;
   };
-  material.customProgramCacheKey = () => `tree-${fading ? 'fading' : 'near'}`;
+  material.customProgramCacheKey = () => `tree-${fading ? 'fading' : 'near'}-${simpleLeaves ? 'simple' : 'full'}`;
   return material;
 }
 
