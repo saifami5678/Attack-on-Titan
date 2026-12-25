@@ -1,12 +1,5 @@
 /// <reference lib="webworker" />
-import {
-  Atmosphere,
-  MOON_ILLUMINANCE,
-  MOON_TINT,
-  SUN_ILLUMINANCE,
-  groundIlluminance,
-  skyToAmbient,
-} from '../rendering/Atmosphere';
+import { Atmosphere, lightOfMoment } from '../rendering/Atmosphere';
 import { buildCloudVolume } from '../world/CloudNoise';
 import { buildNoiseTexture } from '../world/NoiseTexture';
 import { placeRocks } from '../world/RockPlacement';
@@ -111,49 +104,24 @@ function generate(seed: string): void {
   ]);
 }
 
-function smooth(edge0: number, edge1: number, value: number): number {
-  const t = Math.min(1, Math.max(0, (value - edge0) / (edge1 - edge0)));
-  return t * t * (3 - 2 * t);
-}
-
 function updateEnvironment(request: EnvironmentRequest): void {
   if (!heights || !obstacles) throw new Error('The environment was requested before any land existed');
   const started = performance.now();
   atmosphere ??= new Atmosphere();
   const { sun, moon, moonLit } = request;
 
-  const table = atmosphere.buildSkyTable(sun, moon, moonLit);
-  const sunlight = atmosphere.sunlightAtGround(sun.y);
-  const directIsMoon = sun.y < -0.022;
-  let directLight: [number, number, number];
-  if (directIsMoon) {
-    const moonlight = atmosphere.sunlightAtGround(moon.y);
-    // Moonlight takes over gradually once the sun is well below the horizon.
-    const strength = MOON_ILLUMINANCE * moonLit * smooth(0.022, 0.16, -sun.y);
-    directLight = [
-      moonlight[0] * strength * MOON_TINT[0],
-      moonlight[1] * strength * MOON_TINT[1],
-      moonlight[2] * strength * MOON_TINT[2],
-    ];
-  } else {
-    directLight = [
-      sunlight[0] * SUN_ILLUMINANCE,
-      sunlight[1] * SUN_ILLUMINANCE,
-      sunlight[2] * SUN_ILLUMINANCE,
-    ];
-  }
-
-  const light = directIsMoon ? moon : sun;
-  const ambient = skyToAmbient(table, sun, directLight) as Float32Array<ArrayBuffer>;
-
+  const moment = lightOfMoment(atmosphere, sun, moon, moonLit);
+  const light = moment.directIsMoon ? moon : sun;
   const data: EnvironmentData = {
-    sky: table.data as Float32Array<ArrayBuffer>,
-    ambient,
-    directLight,
-    directIsMoon,
+    sky: moment.table.data as Float32Array<ArrayBuffer>,
+    ambient: moment.ambient as Float32Array<ArrayBuffer>,
+    directLight: moment.directLight,
+    directIsMoon: moment.directIsMoon,
     groundShadow: computeTerrainShadow(heights, light, obstacles),
     skylineShadow: computeTerrainShadow(heights, light),
-    illuminance: groundIlluminance(ambient, directLight, light.y),
+    illuminance: moment.illuminance,
+    cloudSunlight: moment.cloudSunlight,
+    cloudMoonlight: moment.cloudMoonlight,
     milliseconds: performance.now() - started,
   };
   reply({ type: 'environment', data }, [

@@ -7,8 +7,8 @@ This is **Phase 3, in progress**. Phase 1 made the land, sky, light, physics, co
 clock. Phase 2 added water, a walled town, roads, trees and a person you can become. Phase 3
 is bringing the world to life. So far the person moves more naturally on stairs, on slopes,
 in turns and when running, the land looks more natural, the world can be heard, the town
-has people who go about their day, Titans roam the land outside the walls, and it all runs
-faster on small computers.
+has people who go about their day, Titans roam the land outside the walls, the sky is
+richer from dusk to dawn, and it all runs faster on small computers.
 
 - **Land:** a valley ringed by mountains, with sharp ridges, gullies cut by rain, bands of
   cliffs and slopes of loose stones below them. Rolling foothills lead down to a valley
@@ -31,6 +31,13 @@ faster on small computers.
   gatehouses with 16-metre arches you can walk through, and long stairs up to a walkway
   on top.
 - **Forests** of oaks and firs, with single trees in the meadows. Trunks are solid.
+- **Sky:** calculated from how sunlight passes through air and haze, so the blue noon, the
+  golden evening and the red sunset follow by themselves. Clouds still glow pink and red for
+  a while after sunset and before sunrise, because high up the sun sets later. Dusk fades
+  slowly into night as the eyes get used to the dark. The brightest stars come out first;
+  in a dark, moonless sky thousands show, with the Milky Way across them, and they all turn
+  slowly round the pole star through the night. A full moon hides most of them and lights
+  the land blue.
 - **A person:** choose a woman or a man and see them from behind (third person) or through
   their eyes (first person). They walk at 1.5 m/s and run at about 5 m/s, like real people.
   They climb stairs, jump, wade and swim, and their feet stay where they step. On stairs

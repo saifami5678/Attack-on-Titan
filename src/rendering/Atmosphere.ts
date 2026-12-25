@@ -30,14 +30,20 @@ const VIEWER_ALTITUDE = 0.4;
 
 /** Brightness of sunlight above the atmosphere, in the renderer's own units. */
 export const SUN_ILLUMINANCE = 10;
-/** Real moonlight is 400,000 times weaker; this is brightened so nights stay playable. */
-export const MOON_ILLUMINANCE = 0.032;
+/**
+ * Real moonlight is 400,000 times weaker than sunlight; this is about 300 times brighter
+ * than that, so that nights stay playable. Eyes that keep adapting in the dark
+ * (Lighting.exposure) do the rest. Any brighter, and the moon would outshine dusk.
+ */
+export const MOON_ILLUMINANCE = 0.008;
 const MOON_TINT = [0.78, 0.89, 1.12];
 /** Faint glow of the moonless night sky. */
 const AIRGLOW = [0.00016, 0.00021, 0.00034];
 /** Part of the sunlight that clouds send back, and part of the sky they fill as seen from below. */
 const CLOUD_WHITENESS = 0.55;
 const CLOUD_SHARE = 0.26;
+/** Height of the middle of the clouds above sea level, in kilometres; see Clouds.ts. */
+export const CLOUD_ALTITUDE_KM = 3;
 
 export const SKY_TABLE_WIDTH = 48;
 export const SKY_TABLE_HEIGHT = 64;
@@ -77,6 +83,16 @@ function sunDiscVisibility(radius: number, sunSine: number): number {
   const ratio = GROUND_RADIUS / radius;
   const horizonSine = -Math.sqrt(Math.max(0, 1 - ratio * ratio));
   const t = Math.min(1, Math.max(0, (sunSine - horizonSine + 0.005) / 0.01));
+  return t * t * (3 - 2 * t);
+}
+
+/**
+ * How much of the moon's light is shown, 0 to 1, for a sun at a given height (sine). The
+ * moon is brightened (MOON_ILLUMINANCE), so it is let in only as dusk fades: by the time
+ * the sun is 8 degrees down. Real moonlight would be outshone by dusk until then anyway.
+ */
+export function moonShare(sunSine: number): number {
+  const t = Math.min(1, Math.max(0, -sunSine / 0.14));
   return t * t * (3 - 2 * t);
 }
 
@@ -256,8 +272,16 @@ export class Atmosphere {
 
   /** Colour and strength of direct sunlight at ground level, for a sun of brightness 1. */
   sunlightAtGround(sunSine: number): Rgb {
+    return this.sunlightAt(VIEWER_ALTITUDE, sunSine);
+  }
+
+  /**
+   * Direct sunlight at a height above sea level, in kilometres. High up, the sun sets later
+   * and its light is redder for longer: clouds glow after sunset.
+   */
+  sunlightAt(altitude: number, sunSine: number): Rgb {
     const out: Rgb = [0, 0, 0];
-    const radius = GROUND_RADIUS + VIEWER_ALTITUDE;
+    const radius = GROUND_RADIUS + altitude;
     this.lookupTransmittance(radius, sunSine, out);
     const visible = sunDiscVisibility(radius, sunSine);
     return [out[0] * visible, out[1] * visible, out[2] * visible];
@@ -317,7 +341,7 @@ export class Atmosphere {
     const sunCosine = Math.sqrt(Math.max(0, 1 - sun.y * sun.y));
     const moonCosine = Math.sqrt(Math.max(0, 1 - moon.y * moon.y));
     const sunMatters = sun.y > -0.32;
-    const moonStrength = MOON_ILLUMINANCE * moonLit * (sun.y < 0.05 ? 1 : 0);
+    const moonStrength = MOON_ILLUMINANCE * moonLit * moonShare(sun.y);
 
     for (let row = 0; row < rows; row += 1) {
       const v = row / (rows - 1);
@@ -465,6 +489,53 @@ export function groundIlluminance(ambient: Float32Array, direct: Rgb, lightSine:
   sky -= 0.247708 * luminance(ambient[18], ambient[19], ambient[20]);
   sky -= 0.429043 * luminance(ambient[24], ambient[25], ambient[26]);
   return Math.max(0, sky) + luminance(...direct) * Math.max(0, lightSine);
+}
+
+/** Everything about the light of one moment that does not depend on the land. */
+export interface MomentLight {
+  table: SkyTable;
+  /** Colour and strength of the main light: the sun, or once it is well down, the moon. */
+  directLight: Rgb;
+  directIsMoon: boolean;
+  /** Soft light from all directions; see skyToAmbient. */
+  ambient: Float32Array;
+  /** Light falling on open level ground, for the camera exposure. */
+  illuminance: number;
+  /** Sunlight and moonlight where the clouds are (CLOUD_ALTITUDE_KM). */
+  cloudSunlight: Rgb;
+  cloudMoonlight: Rgb;
+}
+
+/** The sky, the sun or moon, soft light and the light on the clouds, for one position of sun and moon. */
+export function lightOfMoment(
+  atmosphere: Atmosphere,
+  sun: Direction,
+  moon: Direction,
+  moonLit: number,
+): MomentLight {
+  const table = atmosphere.buildSkyTable(sun, moon, moonLit);
+  // Moonlight takes over gradually as dusk fades.
+  const moonStrength = MOON_ILLUMINANCE * moonLit * moonShare(sun.y);
+  const asSun = (rgb: Rgb): Rgb => [rgb[0] * SUN_ILLUMINANCE, rgb[1] * SUN_ILLUMINANCE, rgb[2] * SUN_ILLUMINANCE];
+  const asMoon = (rgb: Rgb): Rgb => [
+    rgb[0] * moonStrength * MOON_TINT[0],
+    rgb[1] * moonStrength * MOON_TINT[1],
+    rgb[2] * moonStrength * MOON_TINT[2],
+  ];
+  const directIsMoon = sun.y < -0.022;
+  const directLight = directIsMoon
+    ? asMoon(atmosphere.sunlightAtGround(moon.y))
+    : asSun(atmosphere.sunlightAtGround(sun.y));
+  const ambient = skyToAmbient(table, sun, directLight);
+  return {
+    table,
+    directLight,
+    directIsMoon,
+    ambient,
+    illuminance: groundIlluminance(ambient, directLight, (directIsMoon ? moon : sun).y),
+    cloudSunlight: asSun(atmosphere.sunlightAt(CLOUD_ALTITUDE_KM, sun.y)),
+    cloudMoonlight: asMoon(atmosphere.sunlightAt(CLOUD_ALTITUDE_KM, moon.y)),
+  };
 }
 
 export { MOON_TINT };

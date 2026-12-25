@@ -14,12 +14,35 @@ import type { Direction } from '../simulation/Celestial';
 import type { EnvironmentData } from '../workers/protocol';
 import { SHADOW_MAP_SIZE } from '../world/TerrainShadow';
 import { REGION_SIZE } from '../world/WorldCoordinates';
-import { MOON_ILLUMINANCE, MOON_TINT, SKY_TABLE_HEIGHT, SKY_TABLE_WIDTH } from './Atmosphere';
+import { MOON_ILLUMINANCE, MOON_TINT, SKY_TABLE_HEIGHT, SKY_TABLE_WIDTH, moonShare } from './Atmosphere';
 import type { QualityPreset } from './QualityPresets';
 import type { WorldUniforms } from './WorldShading';
 
 /** Distance from the viewer to the imaginary point where the light sits. */
 const LIGHT_DISTANCE = 220;
+
+/** Exposure at dusk, where it stops following the light so closely; see Lighting.exposure. */
+const DUSK_EXPOSURE = 42;
+/** Natural logarithm of the light on open ground (illuminance) at which DUSK_EXPOSURE is reached. */
+const DUSK_LIGHT = Math.log(DUSK_EXPOSURE / 2.75) / -0.72;
+/**
+ * In dimmer light the exposure still opens, but less: each halving of the light opens it by
+ * a quarter (2 to the power 0.36), so the land fades slowly through dusk into night.
+ */
+const NIGHT_ADAPTATION = 0.36;
+/** The darkest night, lit only by stars and the glow of the air, is not lifted further. */
+const NIGHT_EXPOSURE = 120;
+
+/**
+ * Camera exposure for the natural logarithm of the light that the eyes take in: it opens as
+ * the light fades, but never compensates fully, so night still looks like night. Below the
+ * light of dusk it opens more slowly, as eyes do that get used to the dark: the land fades
+ * gradually instead of turning black within minutes of sunset.
+ */
+export function adaptedExposure(seen: number): number {
+  if (seen >= DUSK_LIGHT) return 2.75 * Math.exp(seen * -0.72);
+  return Math.min(NIGHT_EXPOSURE, DUSK_EXPOSURE * Math.exp(NIGHT_ADAPTATION * (DUSK_LIGHT - seen)));
+}
 
 /**
  * Applies the sky, sunlight, soft ambient light and mountain shadows calculated by
@@ -40,6 +63,9 @@ export class Lighting {
   private readonly lightFrom = new Color(0, 0, 0);
   private readonly lightTo = new Color(0, 0, 0);
   private readonly lightNow = new Color(0, 0, 0);
+  /** Sunlight and moonlight where the clouds are: before, after and now. */
+  private readonly cloudFrom = [new Color(), new Color()];
+  private readonly cloudTo = [new Color(), new Color()];
   private logIlluminanceFrom = 0;
   private logIlluminanceTo = 0;
   private logIlluminance = 0;
@@ -99,14 +125,10 @@ export class Lighting {
     return this.blend >= 1;
   }
 
-  /**
-   * Camera exposure, like a pupil: opens at night and in the shade, closes in
-   * sunshine, but never compensates fully, so night still looks like night.
-   */
+  /** Camera exposure, like a pupil: opens at night and in the shade, closes in sunshine. */
   get exposure(): number {
     const shade = this.viewerShade * this.directShare * 0.75;
-    const seen = this.logIlluminance + Math.log(Math.max(0.05, 1 - shade));
-    return Math.min(42, 2.75 * Math.exp(seen * -0.72));
+    return adaptedExposure(this.logIlluminance + Math.log(Math.max(0.05, 1 - shade)));
   }
 
   /** How much brighter the sky is than the shaded ground around the viewer, 0 to 1. */
@@ -145,7 +167,14 @@ export class Lighting {
       this.ambientFrom.set(this.currentAmbient());
       this.lightFrom.copy(this.lightNow);
       this.logIlluminanceFrom = this.logIlluminance;
+      this.cloudFrom[0].copy(this.uniforms.uCloudSunlight.value);
+      this.cloudFrom[1].copy(this.uniforms.uCloudMoonlight.value);
+    } else {
+      this.cloudFrom[0].setRGB(...data.cloudSunlight);
+      this.cloudFrom[1].setRGB(...data.cloudMoonlight);
     }
+    this.cloudTo[0].setRGB(...data.cloudSunlight);
+    this.cloudTo[1].setRGB(...data.cloudMoonlight);
     this.skyTo.set(data.sky);
     this.ambientTo.set(data.ambient);
     this.lightTo.setRGB(...data.directLight);
@@ -193,6 +222,8 @@ export class Lighting {
     });
     this.lightNow.copy(this.lightFrom).lerp(this.lightTo, t);
     this.logIlluminance = this.logIlluminanceFrom * s + this.logIlluminanceTo * t;
+    this.uniforms.uCloudSunlight.value.copy(this.cloudFrom[0]).lerp(this.cloudTo[0], t);
+    this.uniforms.uCloudMoonlight.value.copy(this.cloudFrom[1]).lerp(this.cloudTo[1], t);
 
     const average = this.ambient.sh.coefficients[0];
     this.uniforms.uAmbientColour.value.setRGB(
@@ -257,7 +288,7 @@ export class Lighting {
       moonLit *
       0.02 *
       Math.min(1, Math.max(0, moon.y * 6 + 0.3)) *
-      Math.min(1, Math.max(0, -sun.y * 8));
+      moonShare(sun.y);
     u.uMoonGlow.value.setRGB(glow * MOON_TINT[0], glow * MOON_TINT[1], glow * MOON_TINT[2]);
 
     this.placeShadowCamera(viewer, viewDirection);

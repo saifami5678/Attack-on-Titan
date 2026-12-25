@@ -74,6 +74,12 @@ export interface EnvironmentData {
   /** Light reaching things high above the ground, shaded by mountains only. */
   skylineShadow: Uint8Array<ArrayBuffer>;
   illuminance: number;
+  /**
+   * Sunlight and moonlight where the clouds are, about 3 km up. The sun sets later there,
+   * so clouds still glow red after it has set on the ground.
+   */
+  cloudSunlight: [number, number, number];
+  cloudMoonlight: [number, number, number];
   milliseconds: number;
 }
 

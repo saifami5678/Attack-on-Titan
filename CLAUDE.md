@@ -50,6 +50,7 @@ The owner set the order of Phases 2 to 4; the rest follows the original plan and
    2026-12-23, in this order: realistic Titans (chosen: real skin, muscles and faces with the
    chest and the part between the legs plain, hair, more kinds of bodies), then speed work,
    then a richer day and night sky (sunrise and sunset colours, a slow twilight, more stars).
+   All three are done.
 4. **Storyline** (owner's request; needs its own plan)
 5. Streaming of more regions, advanced simulation, persistence, refinement
 
@@ -125,6 +126,16 @@ addresses that start with `/`.
 - **Shared shader values** are in `WorldShading.ts`. Materials change Three.js shaders with
   `replaceOnce`, which fails loudly if an update to Three.js changes the text it expects.
 - **Clouds** are painted onto a map of the sky, a few squares per frame, then faded in.
+  They are lit by the sun and the moon as they shine 3 km up (`cloudSunlight`,
+  `cloudMoonlight` from `lightOfMoment`), so they glow red after sunset.
+- **Dusk and night.** The moon is about 300 times brighter than a real one
+  (`MOON_ILLUMINANCE`) and is let in only as dusk fades (`moonShare`, by the sun 8 degrees
+  down); any brighter and it would outshine dusk. Below the light of dusk the exposure
+  still opens, more slowly (`adaptedExposure`), up to `NIGHT_EXPOSURE`, so the land fades
+  over the whole twilight. `sky.test.ts` checks that it never brightens again on the way
+  into night. Stars sit on a sphere that turns with `skyTurn` (the local sidereal angle, so
+  the sun keeps its place among them); `Sky.ts` shows each only when it stands out from the
+  sky behind it, and draws the Milky Way where the real galaxy lies.
 - **Anything slow belongs in a worker.** The town, roads and forests are planned in the
   world worker.
 - **People** are a skinned mesh made from MakeHuman CC0 data (`tools/build-human.mjs`).

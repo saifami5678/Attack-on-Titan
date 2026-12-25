@@ -31,7 +31,7 @@ import { Water } from '../rendering/Water';
 import type { PhysicsManager } from '../physics/PhysicsManager';
 import { TitanLand } from '../titans/TitanLand';
 import { TitanSystem } from '../titans/TitanSystem';
-import { moonDirection, moonIllumination, sunDirection } from '../simulation/Celestial';
+import { moonDirection, moonIllumination, skyTurn, sunDirection } from '../simulation/Celestial';
 import type { SimulationSystem } from '../simulation/SimulationManager';
 import { SECONDS_PER_DAY, type SimulationClock } from '../simulation/SimulationClock';
 import type { WorldStore } from '../storage/WorldStore';
@@ -592,7 +592,11 @@ export class WorldManager implements SimulationSystem {
     const height = ground === null ? Infinity : viewer.y - ground;
     const canopy = height < 8 ? this.siteAt(viewer.x, viewer.z).canopy : 0;
     this.lighting.update(frameSeconds, sun, moon, moonLit, viewer, height, viewDirection, canopy);
-    this.sky.update(sun.y, this.lighting.isMoonlit ? { r: 0, g: 0, b: 0 } : this.lighting.mainLight.color);
+    this.sky.update(
+      sun.y,
+      this.lighting.isMoonlit ? { r: 0, g: 0, b: 0 } : this.lighting.mainLight.color,
+      skyTurn(this.clock.hourOfDay, this.clock.dayOfYear),
+    );
     this.uniforms.uMotionTime.value = this.motionSeconds;
     this.uniforms.uCloudOffset.value.set(
       this.motionSeconds * CLOUD_DRIFT.x,

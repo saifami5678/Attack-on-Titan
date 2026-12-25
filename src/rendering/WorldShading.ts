@@ -27,6 +27,9 @@ export interface WorldUniforms extends Record<string, IUniform> {
   uLightColour: IUniform<Color>;
   uAmbientColour: IUniform<Color>;
   uMoonGlow: IUniform<Color>;
+  /** Sunlight and moonlight where the clouds are; see EnvironmentData. */
+  uCloudSunlight: IUniform<Color>;
+  uCloudMoonlight: IUniform<Color>;
   /** Haze strength per metre, and the height over which it thins out. */
   uHaze: IUniform<Vector2>;
   uTerrainShadow: IUniform<Texture>;
@@ -62,6 +65,8 @@ export function createWorldUniforms(): WorldUniforms {
     uLightColour: { value: new Color(1, 1, 1) },
     uAmbientColour: { value: new Color(0, 0, 0) },
     uMoonGlow: { value: new Color(0, 0, 0) },
+    uCloudSunlight: { value: new Color(1, 1, 1) },
+    uCloudMoonlight: { value: new Color(0, 0, 0) },
     uHaze: { value: new Vector2(1 / 21_000, 850) },
     uTerrainShadow: { value: blank },
     uTerrainShadowBlend: { value: 1 },

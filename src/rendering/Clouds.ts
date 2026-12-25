@@ -53,6 +53,8 @@ uniform sampler2D uCloudMapNew;
 uniform vec3 uCloudShiftOld;
 uniform vec3 uCloudShiftNew;
 uniform float uCloudMapBlend;
+uniform vec3 uCloudSunlight;
+uniform vec3 uCloudMoonlight;
 
 // Reads a painted cloud picture, allowing for how far the viewer and the clouds have moved since.
 vec4 readClouds( sampler2D map, vec3 toCloud, vec3 shift ) {
@@ -68,9 +70,15 @@ vec3 cloudsOver( vec3 sky, vec3 direction, float climb ) {
 	if ( uCloudMapBlend < 1.0 ) painted = mix( readClouds( uCloudMapOld, toCloud, uCloudShiftOld ), painted, uCloudMapBlend );
 	if ( painted.a <= 0.003 ) return sky;
 	vec3 light = painted.rgb * painted.rgb;
-	float lightCosine = dot( direction, uLightDirection );
-	float rim = skyGlare( lightCosine, 0.55 ) * 0.5 + skyGlare( lightCosine, 0.86 ) * 0.07;
-	vec3 cloud = uLightColour * ( light.r * 0.25 + light.g * min( rim, 0.9 ) ) + uAmbientColour * light.b * 0.95;
+	// Lit by the sun and the moon as they shine at the clouds' height: after sunset the sun
+	// still reaches them, red, for a while. Each brightens the edges of clouds in front of it.
+	float sunCosine = dot( direction, uSunDirection );
+	float moonCosine = dot( direction, uMoonDirection );
+	float sunRim = skyGlare( sunCosine, 0.55 ) * 0.5 + skyGlare( sunCosine, 0.86 ) * 0.07;
+	float moonRim = skyGlare( moonCosine, 0.55 ) * 0.5 + skyGlare( moonCosine, 0.86 ) * 0.07;
+	vec3 cloud = uCloudSunlight * ( light.r * 0.25 + light.g * min( sunRim, 0.9 ) )
+		+ uCloudMoonlight * ( light.r * 0.25 + light.g * min( moonRim, 0.9 ) )
+		+ uAmbientColour * light.b * 0.95;
 	vec3 covered = sky * ( 1.0 - painted.a ) + cloud;
 	// Far clouds fade into the haze, just as far mountains do.
 	float clear = exp( -travel / 42000.0 ) * smoothstep( 0.012, 0.06, direction.y );
